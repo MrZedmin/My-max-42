@@ -25,3 +25,5 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
+-keep class org.jsoup.** { *; }
+-dontwarn org.jsoup.**

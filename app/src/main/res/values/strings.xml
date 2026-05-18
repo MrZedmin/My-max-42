@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Max</string>
+    <string name="accessibility_service_description">Allows Max to read on-screen content and interact with other apps on your behalf.</string>
 </resources>
