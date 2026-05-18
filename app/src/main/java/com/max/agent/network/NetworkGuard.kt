@@ -12,16 +12,15 @@ import kotlinx.coroutines.flow.StateFlow
  * Offline-first network guard.
  *
  * Internet access is DISABLED by default.
- * It is enabled ONLY when the owner explicitly requests it (e.g., "search the web").
- * Enabled state auto-expires after 5 minutes.
- * All network calls are logged.
+ * Enabled ONLY when the owner explicitly requests it (e.g., "search the web").
+ * Remains enabled until the owner explicitly recalls it via recallInternet().
+ * No auto-expiration. All network transitions are logged.
  */
 class NetworkGuard(private val context: Context) {
 
     enum class NetworkState {
         DISABLED,
-        ENABLED_BY_OWNER,
-        ENABLED_EXPIRED
+        ENABLED_BY_OWNER
     }
 
     private val _state = MutableStateFlow(NetworkState.DISABLED)
@@ -37,7 +36,7 @@ class NetworkGuard(private val context: Context) {
         registerNetworkCallback()
     }
 
-    fun disableInternet() {
+    fun recallInternet() {
         _state.value = NetworkState.DISABLED
         unregisterNetworkCallback()
     }

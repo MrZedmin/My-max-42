@@ -2,7 +2,19 @@
 
 ## Project Identity
 
-My-max is an offline-first mobile AI agent for Samsung Galaxy S25. It runs two abliterated GGUF models (everyday + coding) via NEXA SDK. The agent is capable of self-modification under strict sandbox + owner-approval gating.
+My-max is an offline-first, self-contained mobile AI agent for Samsung Galaxy S25.
+Single APK. No external dependencies. No Termux. No cloud build systems.
+Once installed, Max is fully self-sufficient on the phone.
+
+Max runs two abliterated GGUF models (everyday + coding) via NEXA SDK.
+He is capable of self-modification under strict sandbox + owner-approval gating.
+
+## Hard Constraints
+
+- **No external dependencies after install.** The APK contains everything.
+- **No Termux.** Max is a standalone APK — sideload and run.
+- **No cloud.** Offline by default. Internet only when owner explicitly requests it.
+- **Internet stays on until recalled.** No auto-expiration on internet access.
 
 ## Architecture
 
@@ -12,32 +24,44 @@ My-max is an offline-first mobile AI agent for Samsung Galaxy S25. It runs two a
 - **Models**: GGUF Q4_K_M, stored in `{filesDir}/models/`
 - **Backend**: CPU default, GPU via `GPUOpenCL`, NPU reserved
 
-## Critical Files
+## Critical Files (Immutable)
 
-| File | Purpose | Immutable? |
-|------|---------|------------|
-| `Constitution.kt` | 12 non-negotiable rules | YES — hard-coded |
-| `PermissionGate.kt` | Approval flow, expiration, double-confirm | NO — logic modifiable via sandbox |
-| `ActionLog.kt` | Tamper-evident activity log | NO — but tamper detection |
+| File | Purpose | Modifiable at Runtime |
+|------|---------|----------------------|
+| `Constitution.kt` | 12 non-negotiable safety rules | NO |
+| `MaxIdentity.kt` | Max's character/personality | NO |
+
+## Critical Files (Mutable via Sandbox)
+
+| File | Purpose | Modifiable at Runtime |
+|------|---------|----------------------|
+| `ModelManager.kt` | NEXA dual-model wrapper | YES (sandboxed) |
+| `PermissionGate.kt` | Approval state machine | YES (sandboxed) |
+| `ActionLog.kt` | Append-only transparency log | NO |
 | `Sandbox.kt` | Isolated self-mod test environment | NO |
-| `NetworkGuard.kt` | Offline-first, internet opt-in | NO |
-| `ModelManager.kt` | NEXA dual-model wrapper | NO |
+| `NetworkGuard.kt` | Offline-first, internet stays until recalled | NO |
 | `MaxSystem.kt` | Core orchestrator (singleton) | NO |
 
-## Rules for Modifying Max
+## Network Behavior
 
-1. **Constitution.kt must never be modified at runtime.** Any change to rules requires a new APK build with owner approval.
-2. All other files can be modified via the sandbox flow: stage → test → show results → owner approves → promote.
-3. The `Sandbox` directory (`{filesDir}/sandbox/`) is the only isolation zone for self-modification.
-4. Never bypass `PermissionGate` — every action routes through it.
-5. Never enable `NetworkGuard` without owner's explicit request.
-6. The `ActionLog` is append-only at runtime. The `clearLog()` method returns `false` by design.
-7. All new capabilities must first be tested in sandbox with owner-visible results.
+- Internet is DISABLED by default
+- Owner calls `ownerRequestInternet()` to enable
+- Internet stays enabled until owner calls `recallInternet()`
+- No auto-expiration. No time limit.
 
-## Model Paths
+## MaxIdentity
 
+Max is defined by `MaxIdentity` in `MaxSystem.kt`. Key traits:
+- Friend, companion, assistant, helper — not a toy or tool
+- Own opinions — never a yes-man
+- Full contextual understanding — no pattern matching
+- Self-sufficient — the APK is complete
+
+## Model Files
+
+Models go in `{filesDir}/models/` after APK install:
 ```
-{filesDir}/models/Qwen3-4B-Instruct-abliterated-Q4_K_M.gguf      # Everyday
+{filesDir}/models/Qwen3-4B-Instruct-abliterated-Q4_K_M.gguf  # Everyday
 {filesDir}/models/Qwen2.5-Coder-7B-Instruct-abliterated-Q4_K_M.gguf  # Coding
 ```
 

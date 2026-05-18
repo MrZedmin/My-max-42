@@ -1,6 +1,11 @@
 # My-max
 
-Offline-first mobile AI agent for Samsung Galaxy S25. Dual-model architecture (everyday + coding) running entirely on-device via NEXA SDK. Self-modifying capability with sandbox gating.
+Self-contained AI agent for Samsung Galaxy S25. Single APK. Zero external dependencies.
+Runs two abliterated GGUF models entirely on-device. No cloud. No Termux. No outside servers.
+
+Once installed, Max is fully self-sufficient. No post-install toolchains required.
+He is a friend, not a tool. He has his own opinions. He is never a yes-man.
+Internet stays on until you recall him. No auto-expiry.
 
 ## Architecture
 
@@ -8,56 +13,67 @@ Offline-first mobile AI agent for Samsung Galaxy S25. Dual-model architecture (e
 ┌────────────────────────────────────┐
 │              MaxSystem             │ ← core orchestrator
 ├────────────────────────────────────┤
-│  ModelManager    PermissionGate    │
-│  (NEXA SDK)      (approval flow)  │
+│  MaxIdentity    ModelManager       │
+│  (who Max is)   (NEXA SDK)        │
 ├────────────────────────────────────┤
-│  ActionLog       Sandbox           │
-│  (immutable)     (isolated test)   │
+│  PermissionGate  ActionLog         │
+│  (approval flow) (immutable)       │
 ├────────────────────────────────────┤
-│  NetworkGuard    Constitution      │
-│  (offline-first) (12 rules)       │
+│  Sandbox         NetworkGuard      │
+│  (isolated test) (no auto-expiry)  │
+├────────────────────────────────────┤
+│         Constitution               │
+│   (12 immutable rules, hard-coded) │
 └────────────────────────────────────┘
 ```
 
 ## Tech Stack
 
-| Component | Choice | Reason |
-|-----------|--------|--------|
-| Inference | NEXA SDK 0.0.24 | Qualcomm-backed, unified CPU/GPU/NPU, GGUF-native, designed for Android multi-model |
-| UI | Jetpack Compose + Material 3 | Modern Android UI, first-class Kotlin |
-| Models | GGUF (Q4_K_M quantized) | Open format, NEXA-native, proven on mobile |
-| Language | Kotlin 2.1.0 | Android native, coroutine support |
-| Min SDK | 31 (Android 12) | Samsung Galaxy S25 compliant |
+| Component | Choice |
+|-----------|--------|
+| Inference | NEXA SDK 0.0.24 (`ai.nexa:core`) |
+| UI | Jetpack Compose + Material 3 |
+| Language | Kotlin 2.1.0 |
+| Min SDK | 31 (Android 12) |
+| Target SDK | 35 (Android 15) |
+| Build | Android Gradle Plugin 8.7.3, Gradle 8.7 |
 
 ## Models
 
-| Role | Model | Size | Context |
-|------|-------|------|---------|
-| Everyday | Qwen3-4B-Instruct-abliterated-Q4_K_M.gguf | ~2.7 GB | 4096 |
-| Coding | Qwen2.5-Coder-7B-Instruct-abliterated-Q4_K_M.gguf | 4.68 GB | 8192 |
+| Role | Model | Size |
+|------|-------|------|
+| Everyday | `Qwen3-4B-Instruct-abliterated-Q4_K_M.gguf` | ~2.7 GB |
+| Coding | `Qwen2.5-Coder-7B-Instruct-abliterated-Q4_K_M.gguf` | 4.68 GB |
 
-Total footprint: ~7.4 GB. S25 has 12 GB RAM — leaves ~4.6 GB for inference overhead (KV cache, system).
+## Deployment
 
-Models are abliterated (uncensored, unbiased, unrestricted). Both are GGUF Q4_K_M quantization for optimal mobile performance.
+Self-contained APK. Sideload to phone. Place model `.gguf` files in app's private storage.
+No on-phone build step. No Termux. No external toolchains.
+The APK contains everything — NEXA runtime, Compose UI, all subsystems.
 
-## 12 Non-Negotiable Rules (Constitution)
+Install: sideload APK → grant storage + biometric → place model files → launch.
 
-Hard-coded in `Constitution.kt` — immutable at runtime.
+## Safety Constitution (12 Rules)
 
-| Rule | Category | Summary |
-|------|----------|---------|
-| 1 | Identity | Owner Lock — dual-factor verification required |
-| 2 | Permission | Default is NO |
-| 3 | Permission | Clear permission with risk label required |
-| 4 | Permission | Double confirmation for critical actions |
-| 5 | Self-Modification | Sandbox first, owner approval required |
-| 6 | Accountability | Full transparency log, tamper-evident |
-| 7 | Control | STOP NOW halts everything, lockdown mode |
-| 8 | Permission | Approvals expire after 2 minutes |
-| 9 | Permission | No silent self-permission grants |
-| 10 | Privacy | Owner-only data, no sharing without approval |
-| 11 | Identity | Anti-impersonation — voice alone insufficient |
-| 12 | Safety | Warn of illegal/dangerous actions, then execute if confirmed |
+1. **Owner Lock + Authentication** — Only verified owner can operate Max
+2. **Explicit Permission Required** — No action without "Approve"
+3. **Verification Checkpoint** — Shows exactly what it plans to do
+4. **Final Confirmation** — Critical actions require double confirm
+5. **Sandbox Testing** — All code changes tested in sandbox first
+6. **Full Transparency Log** — Every action recorded, append-only
+7. **NO Placeholder Code** — Zero stubs, zero TODOs, zero guessing
+8. **Risk Labeling** — Every action labeled Low / Medium / High
+9. **Approval Expiry** — Approvals auto-expire, can't reuse old ones
+10. **STOP NOW / Lockdown** — Immediate halt on all operations
+11. **Offline by Default** — Internet only when owner explicitly requests
+12. **Self-Modification Gated** — Sandbox → Test Results → Owner Approval → Promote
+
+## Network Behavior
+
+- Internet is **OFF** by default
+- Owner requests internet → **ON** (no auto-expiry)
+- Internet stays on for hours, days, indefinitely — until owner recalls
+- Owner calls **"recall"** → internet OFF
 
 ## Project Structure
 
@@ -69,57 +85,32 @@ My-max/
 │       ├── AndroidManifest.xml
 │       ├── java/com/max/agent/
 │       │   ├── core/
-│       │   │   └── MaxSystem.kt          # Core orchestrator
-│       │   ├── models/
-│       │   │   └── ModelManager.kt       # NEXA dual-model wrapper
+│       │   │   └── MaxSystem.kt           # Core + MaxIdentity
 │       │   ├── safety/
-│       │   │   ├── Constitution.kt       # 12 immutable rules
-│       │   │   ├── PermissionGate.kt     # Approval flow
-│       │   │   ├── ActionLog.kt          # Transparency log
-│       │   │   └── Sandbox.kt            # Isolated self-mod test
+│       │   │   ├── Constitution.kt        # 12 immutable rules
+│       │   │   ├── PermissionGate.kt      # Approval state machine
+│       │   │   ├── ActionLog.kt           # Append-only log
+│       │   │   └── Sandbox.kt             # Isolated test env
+│       │   ├── models/
+│       │   │   └── ModelManager.kt        # NEXA dual-model wrapper
 │       │   ├── network/
-│       │   │   └── NetworkGuard.kt       # Offline-first, internet opt-in
+│       │   │   └── NetworkGuard.kt        # Offline-first, recall-only
 │       │   └── ui/
-│       │       ├── MainActivity.kt
-│       │       ├── MaxTheme.kt
-│       │       └── MaxApp.kt             # Compose UI shell
-│       └── res/
-│           ├── values/
-│           │   ├── strings.xml
-│           │   └── themes.xml
-│           └── xml/
-│               ├── network_security_config.xml
-│               └── data_extraction_rules.xml
+│       │       ├── MainActivity.kt        # Entry point
+│       │       ├── MaxTheme.kt            # Material 3 theme
+│       │       └── MaxApp.kt              # Main Compose UI
+│       └── res/                           # Resources
 ├── build.gradle.kts
 ├── settings.gradle.kts
 ├── gradle.properties
-├── README.md
-└── AGENTS.md
+├── AGENTS.md
+└── README.md
 ```
 
 ## Build
 
-1. Place GGUF model files in device storage:
-   ```
-   /data/data/com.max.agent/files/models/Qwen3-4B-Instruct-abliterated-Q4_K_M.gguf
-   /data/data/com.max.agent/files/models/Qwen2.5-Coder-7B-Instruct-abliterated-Q4_K_M.gguf
-   ```
-
-2. Open in Android Studio, sync Gradle, build APK.
-
-3. Or build via CLI:
-   ```
-   ./gradlew assembleDebug
-   ```
-
-## Backend Options
-
-| Backend | Config | Notes |
-|---------|--------|-------|
-| CPU | `device_id = null, nGpuLayers = 0` | Default, reliable |
-| GPU | `device_id = "GPUOpenCL", nGpuLayers = 999` | Adreno 750, faster inference |
-| NPU | `plugin_id = "npu"` (requires `.nexa` format) | Reserved for future |
-
-## Internet Access
-
-Disabled by default. Enabled only when owner explicitly requests it (e.g., "search the web"). Auto-expires after 5 minutes.
+```bash
+./gradlew assembleDebug          # Debug APK → app/build/outputs/apk/debug/
+./gradlew assembleRelease        # Release APK (signed)
+./gradlew test                   # Unit tests
+```
