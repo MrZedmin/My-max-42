@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import com.max.agent.core.MaxSystem
+import com.nexa.sdk.NexaSdk
 
 class MainActivity : ComponentActivity() {
 
@@ -17,6 +18,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        NexaSdk.getInstance().init(this)
 
         max = MaxSystem.getInstance(this)
         max.initialize()
