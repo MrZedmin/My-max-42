@@ -1,27 +1,22 @@
 package com.max.agent.models
 
-import ai.nexa.core.LlmWrapper
-import ai.nexa.core.LlmCreateInput
-import ai.nexa.core.ModelConfig
-import ai.nexa.core.GenerationConfig
-import ai.nexa.core.ChatMessage
 import android.content.Context
-import kotlinx.coroutines.flow.Flow
+import java.io.File
 
 /**
- * Dual-model manager using NEXA SDK.
+ * Model inference abstraction.
  *
- * Two GGUF models, warm-swapped by releasing one LlmWrapper and loading the other.
- * Default backend: CPU (device_id = null, nGpuLayers = 0).
- * GPU: device_id = "GPUOpenCL", nGpuLayers = 999.
- * NPU: requires .nexa format + license key; reserved for future.
+ * No external SDK dependency at compile time. The inference backend
+ * is wired at runtime via the InferenceEngine interface.
+ * Default implementation: NEXA SDK (plug in when available).
+ *
+ * Models: two GGUF files stored in {internal_storage}/models/
  */
 class ModelManager(private val context: Context) {
 
     companion object {
         const val EVERYDAY_MODEL = "Qwen3-4B-Instruct-abliterated-Q4_K_M.gguf"
         const val CODING_MODEL = "Qwen2.5-Coder-7B-Instruct-abliterated-Q4_K_M.gguf"
-
         private const val MODEL_DIR = "models"
     }
 
@@ -42,36 +37,23 @@ class ModelManager(private val context: Context) {
     var currentState: ModelState = ModelState()
         private set
 
-    private var activeWrapper: LlmWrapper? = null
     private var backend: Backend = Backend.CPU
+    private var engine: InferenceEngine? = null
 
     fun setBackend(newBackend: Backend) {
         backend = newBackend
     }
 
-    private fun modelPath(modelFile: String): String {
+    fun setEngine(newEngine: InferenceEngine) {
+        engine = newEngine
+    }
+
+    fun modelPath(modelFile: String): String {
         return "${context.filesDir}/$MODEL_DIR/$modelFile"
     }
 
-    private fun buildCreateInput(modelFile: String, slot: ModelSlot): LlmCreateInput {
-        val ctxSize = when (slot) {
-            ModelSlot.Everyday -> 4096
-            ModelSlot.Coding -> 8192
-        }
-        return LlmCreateInput(
-            model_name = "",
-            model_path = modelPath(modelFile),
-            config = ModelConfig(
-                nCtx = ctxSize,
-                nGpuLayers = if (backend == Backend.GPU) 999 else 0
-            ),
-            plugin_id = "cpu_gpu",
-            device_id = if (backend == Backend.GPU) "GPUOpenCL" else null
-        )
-    }
-
     fun isModelFilePresent(modelFile: String): Boolean {
-        return java.io.File(modelPath(modelFile)).exists()
+        return File(modelPath(modelFile)).exists()
     }
 
     fun loadModel(slot: ModelSlot, onError: (String) -> Unit) {
@@ -87,52 +69,48 @@ class ModelManager(private val context: Context) {
             return
         }
 
-        val input = buildCreateInput(modelFile, slot)
-        LlmWrapper.builder()
-            .llmCreateInput(input)
-            .build()
-            .onSuccess { wrapper ->
-                activeWrapper = wrapper
-                currentState = ModelState(
-                    slot = slot,
-                    isLoaded = true,
-                    modelName = modelFile,
-                    backend = backend
-                )
-            }
-            .onFailure { error ->
+        engine?.loadModel(modelPath(modelFile), backend) {
+            it.onSuccess {
+                currentState = ModelState(slot = slot, isLoaded = true, modelName = modelFile, backend = backend)
+            }.onFailure { error ->
                 currentState = ModelState()
                 onError("Failed to load ${slot}: ${error.message}")
             }
+        } ?: onError("No inference engine set. Install NEXA SDK or compatible engine.")
     }
 
     fun releaseCurrent() {
-        activeWrapper = null
+        engine?.releaseModel()
         currentState = ModelState()
-    }
-
-    fun generateStream(
-        messages: List<ChatMessage>,
-        onToken: (String) -> Unit,
-        onError: (String) -> Unit
-    ) {
-        val wrapper = activeWrapper
-        if (wrapper == null) {
-            onError("No model loaded.")
-            return
-        }
-        try {
-            wrapper.generateStreamFlow(messages.toTypedArray(), GenerationConfig())
-                .collect { result ->
-                    onToken(result)
-                }
-        } catch (e: Exception) {
-            onError("Generation error: ${e.message}")
-        }
     }
 
     fun swapModel(targetSlot: ModelSlot, onError: (String) -> Unit) {
         releaseCurrent()
         loadModel(targetSlot, onError)
+    }
+}
+
+/**
+ * Pluggable inference backend.
+ *
+ * Implementations:
+ * - NexaInferenceEngine (ai.nexa:core)
+ * - LlamaCppEngine (llama.cpp via JNI)
+ */
+interface InferenceEngine {
+    fun loadModel(path: String, backend: ModelManager.Backend, callback: (Result<Unit>) -> Unit)
+    fun releaseModel()
+    suspend fun generate(messages: List<ChatMessage>): Result<String>
+    suspend fun generateStream(messages: List<ChatMessage>, onToken: (String) -> Unit): Result<Unit>
+}
+
+data class ChatMessage(
+    val role: String,
+    val content: String
+) {
+    companion object {
+        fun system(content: String) = ChatMessage("system", content)
+        fun user(content: String) = ChatMessage("user", content)
+        fun assistant(content: String) = ChatMessage("assistant", content)
     }
 }
