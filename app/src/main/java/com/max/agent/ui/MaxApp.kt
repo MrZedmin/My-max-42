@@ -18,10 +18,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.max.agent.core.MaxIdentity
 import com.max.agent.core.MaxSystem
 import com.max.agent.core.MaxSystem.SystemState
@@ -88,14 +91,18 @@ fun MaxApp(max: MaxSystem) {
                 TabRow(selectedTabIndex = selectedTab) {
                     Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Chat") })
                     Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Models") })
-                    Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Log") })
-                    Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Rules") })
+                    Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Terminal") })
+                    Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("System") })
+                    Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("Log") })
+                    Tab(selected = selectedTab == 5, onClick = { selectedTab = 5 }, text = { Text("Rules") })
                 }
                 when (selectedTab) {
                     0 -> ChatTab(max)
                     1 -> ModelsTab(max)
-                    2 -> LogTab(logEntries)
-                    3 -> RulesTab()
+                    2 -> TerminalTab(max)
+                    3 -> SystemTab(max)
+                    4 -> LogTab(logEntries)
+                    5 -> RulesTab()
                 }
             }
         }
@@ -800,5 +807,291 @@ private fun RulesTab() {
                 }
             }
         }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Terminal Tab
+// ─────────────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun TerminalTab(max: MaxSystem) {
+    val scope = rememberCoroutineScope()
+    val history by max.terminal.history.collectAsState()
+    val isRunning by max.terminal.isRunning.collectAsState()
+    var input by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(history.size) {
+        if (history.isNotEmpty()) listState.animateScrollToItem(history.size - 1)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Output
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (history.isEmpty()) {
+                item {
+                    Text(
+                        text = max.terminal.diagnoseSelf(),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(8.dp)
+                    )
+                }
+            }
+            items(history, key = { it.id }) { entry ->
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "$ ${entry.command}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (entry.output.isNotBlank()) {
+                        Text(
+                            text = entry.output,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = if (entry.isError) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Text(
+                        text = "exit: ${entry.exitCode}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        if (isRunning) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        // Input row
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("$ ", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary)
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                enabled = !isRunning,
+                textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                placeholder = { Text("command...", fontFamily = FontFamily.Monospace) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = {
+                    val cmd = input.trim()
+                    if (cmd.isNotBlank()) { input = ""; scope.launch { max.terminal.exec(cmd) } }
+                })
+            )
+            IconButton(
+                onClick = {
+                    val cmd = input.trim()
+                    if (cmd.isNotBlank()) { input = ""; scope.launch { max.terminal.exec(cmd) } }
+                },
+                enabled = input.isNotBlank() && !isRunning
+            ) { Icon(Icons.Default.Send, contentDescription = "Run") }
+            IconButton(onClick = { max.terminal.clearHistory() }) {
+                Icon(Icons.Default.Delete, contentDescription = "Clear")
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// System Tab — controls + diagnostics + network monitor
+// ─────────────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun SystemTab(max: MaxSystem) {
+    val scope = rememberCoroutineScope()
+    val sysCtrl by max.systemController.state.collectAsState()
+    val resources by max.resourceMonitor.state.collectAsState()
+    val network by max.networkStateMonitor.state.collectAsState()
+    val scmPhase by max.selfCorrectionMachine.phase.collectAsState()
+    val scmAttempt by max.selfCorrectionMachine.attempt.collectAsState()
+    val failures by max.failureDetector.failures.collectAsState()
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Resource Monitor
+        item {
+            SectionCard("Resource Utilization") {
+                StatRow("CPU", "%.1f%%".format(resources.cpuPercent))
+                StatRow("RAM", "${resources.ramUsedMb}MB / ${resources.ramTotalMb}MB (%.0f%%)".format(resources.ramUsedPct))
+                StatRow("Storage", "%.1fGB free / %.1fGB".format(resources.storageFreeGb, resources.storageTotalGb))
+                StatRow("Battery", "${resources.batteryPct}%${if (resources.isCharging) " ⚡" else ""} — ${resources.batteryTempC}°C")
+                StatRow("Thermal", resources.thermalStatus)
+            }
+        }
+
+        // Network Monitor
+        item {
+            SectionCard("Network State Monitor (Real-time)") {
+                StatRow("Status", if (network.isConnected) "Connected" else "Disconnected")
+                StatRow("Transport", network.transportLabel)
+                StatRow("Internet", if (network.hasValidatedInternet) "Validated ✓" else "No validated internet")
+                if (network.ipAddress != null) StatRow("IP", network.ipAddress)
+                if (network.signalDbm != 0) StatRow("Signal", "${network.signalDbm} dBm (${"▁▃▅▇".take(network.signalBars)} bars)")
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { scope.launch { max.networkStateMonitor.pingMs()?.let { /* show */ } } },
+                        modifier = Modifier.weight(1f)) { Text("Ping 8.8.8.8") }
+                    Button(onClick = { max.networkStateMonitor.refresh() },
+                        modifier = Modifier.weight(1f)) { Text("Refresh") }
+                }
+            }
+        }
+
+        // Audio Controls
+        item {
+            SectionCard("System & Connectivity Orchestration") {
+                Text("Audio", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 4.dp))
+                VolumeRow("Media", sysCtrl.mediaVolumePct) { max.systemController.setVolumePct(android.media.AudioManager.STREAM_MUSIC, it) }
+                VolumeRow("Ring",  sysCtrl.ringVolumePct)  { max.systemController.setVolumePct(android.media.AudioManager.STREAM_RING, it) }
+                VolumeRow("Alarm", sysCtrl.alarmVolumePct) { max.systemController.setVolumePct(android.media.AudioManager.STREAM_ALARM, it) }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { max.systemController.setRingerSilent() }) { Text("Silent") }
+                    TextButton(onClick = { max.systemController.setRingerVibrate() }) { Text("Vibrate") }
+                    TextButton(onClick = { max.systemController.setRingerNormal() }) { Text("Normal") }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                Text("Brightness: ${sysCtrl.brightnessPct}%", fontWeight = FontWeight.SemiBold)
+                if (!max.systemController.canWriteSettings()) {
+                    TextButton(onClick = { max.systemController.openWriteSettingsPage() }) {
+                        Text("Grant WRITE_SETTINGS permission →")
+                    }
+                } else {
+                    Slider(
+                        value = sysCtrl.brightnessPct / 100f,
+                        onValueChange = { max.systemController.setBrightnessPct((it * 100).toInt()) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                Text("Connectivity", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 4.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { max.systemController.openWifiPanel() }, modifier = Modifier.weight(1f)) {
+                        Text("WiFi${if (sysCtrl.isWifiEnabled) " ✓" else ""}")
+                    }
+                    OutlinedButton(onClick = { max.systemController.openBluetoothPanel() }, modifier = Modifier.weight(1f)) {
+                        Text("BT${if (sysCtrl.isBluetoothEnabled) " ✓" else ""}")
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { max.systemController.openHotspotSettings() }, modifier = Modifier.weight(1f)) {
+                        Text("Hotspot")
+                    }
+                    OutlinedButton(onClick = { max.systemController.openNfcSettings() }, modifier = Modifier.weight(1f)) {
+                        Text("NFC")
+                    }
+                }
+                OutlinedButton(onClick = { max.systemController.openInternetPanel() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Internet / APN Settings")
+                }
+                Button(onClick = { max.systemController.refreshState() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Refresh System State")
+                }
+            }
+        }
+
+        // Self-Correction Machine
+        item {
+            SectionCard("Self-Correction State Machine") {
+                StatRow("Phase", scmPhase.name)
+                scmAttempt?.let { attempt ->
+                    attempt.log.takeLast(5).forEach { line ->
+                        Text("• $line", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 8.dp, top = 2.dp))
+                    }
+                    attempt.patch?.let { patch ->
+                        Text("Patch: ${patch.description}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Saved: ${patch.savedPath}", fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { max.selfCorrectionMachine.resetToNominal() }) { Text("Reset") }
+                    TextButton(onClick = { max.failureDetector.clear() }) { Text("Clear Failures") }
+                }
+            }
+        }
+
+        // Failure log
+        if (failures.isNotEmpty()) {
+            item {
+                SectionCard("Failure Detection Log (${failures.size})") {
+                    failures.takeLast(5).reversed().forEach { f ->
+                        Text("[${f.type.name}] ${f.message.take(100)}", fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(bottom = 2.dp))
+                    }
+                }
+            }
+        }
+
+        // Hot-Swap
+        item {
+            SectionCard("Dynamic Logic Updates (Hot-Swapping)") {
+                val dexFiles = remember { max.hotSwapper.listDexFiles() }
+                val patches = remember { max.hotSwapper.listPatches() }
+                val swaps by max.hotSwapper.swaps.collectAsState()
+                StatRow("Active swaps", swaps.count { it.active }.toString())
+                StatRow("DEX files available", dexFiles.size.toString())
+                StatRow("Saved patches", patches.size.toString())
+                if (patches.isNotEmpty()) {
+                    Text("Latest patch: ${patches.maxByOrNull { it.lastModified() }?.name}",
+                        fontSize = 11.sp, fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("Drop compiled .dex files into filesDir/hotswap/dex/ to load at runtime.",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(bottom = 8.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun StatRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun VolumeRow(label: String, pct: Int, onChange: (Int) -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, modifier = Modifier.width(64.dp), fontSize = 12.sp)
+        Slider(value = pct / 100f, onValueChange = { onChange((it * 100).toInt()) },
+            modifier = Modifier.weight(1f))
+        Text("$pct%", modifier = Modifier.width(36.dp), fontSize = 12.sp)
     }
 }
