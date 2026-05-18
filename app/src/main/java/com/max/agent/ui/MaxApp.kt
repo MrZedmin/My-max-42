@@ -944,7 +944,7 @@ private fun SystemTab(max: MaxSystem) {
                 StatRow("Status", if (network.isConnected) "Connected" else "Disconnected")
                 StatRow("Transport", network.transportLabel)
                 StatRow("Internet", if (network.hasValidatedInternet) "Validated ✓" else "No validated internet")
-                if (network.ipAddress != null) StatRow("IP", network.ipAddress)
+                network.ipAddress?.let { StatRow("IP", it) }
                 if (network.signalDbm != 0) StatRow("Signal", "${network.signalDbm} dBm (${"▁▃▅▇".take(network.signalBars)} bars)")
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { scope.launch { max.networkStateMonitor.pingMs()?.let { /* show */ } } },

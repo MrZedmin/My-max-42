@@ -79,15 +79,21 @@ class Agency(
             Action(
                 type = type,
                 params = params,
-                riskLevel = runCatching { RiskLevel.valueOf(json.optString("risk", "MEDIUM")) }.getOrDefault(RiskLevel.MEDIUM),
+                riskLevel = riskFromString(json.optString("risk", "medium")),
                 description = json.optString("description", "Max action: $type")
             )
         }.getOrNull()
     }
 
+    private fun riskFromString(s: String): RiskLevel = when (s.lowercase()) {
+        "high" -> RiskLevel.High
+        "medium" -> RiskLevel.Medium
+        else -> RiskLevel.Low
+    }
+
     fun queueAction(action: Action) {
         if (permissionGate.isLockedDown()) return
-        if (action.riskLevel >= RiskLevel.MEDIUM) {
+        if (action.riskLevel is RiskLevel.Medium || action.riskLevel is RiskLevel.High) {
             _pendingAction.value = action
         } else {
             scope.launch { execute(action) }
@@ -106,7 +112,7 @@ class Agency(
         actionLog.record(
             action = action.description,
             requestedBy = "Max",
-            riskLevel = action.riskLevel.name,
+            riskLevel = action.riskLevel.label,
             approved = false,
             outcome = "Denied by owner"
         )
@@ -180,7 +186,7 @@ class Agency(
         actionLog.record(
             action = action.description,
             requestedBy = "Max",
-            riskLevel = action.riskLevel.name,
+            riskLevel = action.riskLevel.label,
             approved = true,
             outcome = if (result.success) result.output.take(200) else "FAILED: ${result.error}"
         )
