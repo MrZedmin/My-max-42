@@ -67,12 +67,39 @@ Models go in `{filesDir}/models/` after APK install:
 
 ## NEXA SDK API Notes
 
-- GGUF models use `plugin_id = "cpu_gpu"`
-- `device_id = null` for CPU, `"GPUOpenCL"` for GPU
+- Dependency: `ai.nexa:core:0.0.24` (Maven Central)
+- **Actual Kotlin package: `com.nexa.sdk`** (NOT `ai.nexa.core` — that was wrong in the original stub)
+- GGUF models use `plugin_id = "cpu_gpu"` (`PluginIdValue.CPU_GPU.value`)
+- `device_id = null` for CPU, `"gpu"` for GPU, `"dev0"` for NPU
 - `nGpuLayers = 0` for CPU, `999` for all-on-GPU
 - `model_name = ""` for GGUF (only needed for NPU `.nexa` models)
+- SDK init: `NexaSdk.getInstance().init(context)` — called in `MainActivity.onCreate`
+- Builder: `LlmWrapper.builder().llmCreateInput(LlmCreateInput(...)).build()` — suspend, returns `Result<LlmWrapper>`
+- Chat template: `wrapper.applyChatTemplate(Array<ChatMessage>, tools, enableThinking)` — suspend, returns `Result<LlmApplyChatTemplateOutput>` (`.formattedText`)
+- Generation: `wrapper.generateStreamFlow(prompt: String, config: GenerationConfig): Flow<LlmStreamResult>`
+- `LlmStreamResult` sealed class: `Token(text: String)`, `Completed(profile)`, `Error(throwable)`
+- `GenerationConfig(maxTokens, stopWords, samplerConfig, ...)`
+- `ModelConfig(nCtx, nThreads, nGpuLayers, max_tokens, ...)`
+- Stop streaming: `wrapper.stopStream()` — suspend
 - NPU requires `.nexa` format + license key from Nexa AI Hub
-- Latest SDK version: check Maven Central (`ai.nexa:core`)
+
+## Current State (as of last agent session)
+
+**Fixed:**
+- `ModelManager.kt` — was truncated at 10 lines; now complete with correct `com.nexa.sdk.*` imports
+- `MaxApp.kt` — `ChatTab` was a dead placeholder; replaced with full streaming chat UI
+- `MaxApp.kt` — `val modelState by max.modelManager::currentState` bug fixed to `.collectAsState()`
+- `MaxApp.kt` — added network toggle buttons in drawer, loading state indicators
+- `MainActivity.kt` — added `NexaSdk.getInstance().init(this)` before model load
+- `proguard-rules.pro` — created (was missing; `build.gradle.kts` referenced it)
+
+**Chat features implemented:**
+- Full streaming token-by-token display via `LlmStreamResult.Token`
+- System prompt injection via `MaxIdentity.buildSystemPrompt()` on every message
+- `applyChatTemplate` for proper model prompt formatting
+- "STOP NOW" keyword triggers `max.stopNow()` + `stopStream()`
+- Stop button during active generation calls `modelManager.stopStream()`
+- `LaunchedEffect` auto-scrolls to latest message
 
 ## Build Commands
 
