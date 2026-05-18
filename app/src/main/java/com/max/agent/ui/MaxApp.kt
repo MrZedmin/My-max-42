@@ -349,6 +349,7 @@ private fun ChatTab(max: MaxSystem) {
     val messages      = remember { mutableStateListOf<UiMessage>() }
     var inputText     by remember { mutableStateOf("") }
     var isGenerating  by remember { mutableStateOf(false) }
+    var generationJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var hasPermission by remember { mutableStateOf(false) }
     val listState     = rememberLazyListState()
 
@@ -381,8 +382,7 @@ private fun ChatTab(max: MaxSystem) {
         val replyIdx = messages.size
         messages.add(UiMessage("assistant", ""))
         isGenerating = true
-
-        scope.launch {
+        generationJob = scope.launch {
             try {
                 val history = messages.dropLast(1).map {
                     com.nexa.sdk.bean.ChatMessage(it.role, it.content)
@@ -407,7 +407,14 @@ private fun ChatTab(max: MaxSystem) {
                                 max.voiceEngine.speak(fullReply) {
                                     if (voiceConfig.handsFree && hasPermission) {
                                         max.voiceEngine.startListening(
-                                            onResult = { spokenText -> sendMessage(spokenText) }
+                                            onResult = { spokenText -> sendMessage(spokenText) },
+                                            onError  = {
+                                                if (voiceConfig.handsFree && hasPermission) {
+                                                    max.voiceEngine.startListening(
+                                                        onResult = { spokenText -> sendMessage(spokenText) }
+                                                    )
+                                                }
+                                            }
                                         )
                                     }
                                 }
@@ -520,6 +527,27 @@ private fun ChatTab(max: MaxSystem) {
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // ── STOP button — large, always visible when Max is active ────────────
+            AnimatedVisibility(visible = voiceMode == VoiceEngine.Mode.SPEAKING || isGenerating) {
+                Button(
+                    onClick = {
+                        generationJob?.cancel()
+                        isGenerating = false
+                        max.voiceEngine.stopSpeaking()
+                        max.voiceEngine.stopListening()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 6.dp)
+                        .height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Icon(Icons.Default.Stop, null, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("STOP", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, fontSize = 17.sp)
+                }
+            }
+
             // Mic button (pulsing when listening, different color when speaking)
             val micScale by animateFloatAsState(
                 targetValue = when (voiceMode) {
