@@ -1,10 +1,16 @@
 package com.max.agent.ui
 
+import android.Manifest
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.infiniteRepeatableSpec
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,6 +25,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -37,6 +45,10 @@ import com.nexa.sdk.bean.LlmStreamResult
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
+import com.max.agent.voice.VoiceEngine
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.RepeatMode
 
 private data class UiMessage(val role: String, val content: String)
 
@@ -321,42 +333,62 @@ private fun PermissionBar(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Chat tab
+// Chat Tab — Voice First
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
 private fun ChatTab(max: MaxSystem) {
     val scope        = rememberCoroutineScope()
     val modelState   by max.modelManager.state.collectAsState()
-    val messages     = remember { mutableStateListOf<UiMessage>() }
-    var inputText    by remember { mutableStateOf("") }
-    var isGenerating by remember { mutableStateOf(false) }
-    val listState    = rememberLazyListState()
+    val voiceMode    by max.voiceEngine.mode.collectAsState()
+    val transcript   by max.voiceEngine.transcript.collectAsState()
+    val rms          by max.voiceEngine.rms.collectAsState()
+    val voiceConfig  by max.voiceEngine.config.collectAsState()
+    val voiceError   by max.voiceEngine.error.collectAsState()
 
+    val messages      = remember { mutableStateListOf<UiMessage>() }
+    var inputText     by remember { mutableStateOf("") }
+    var isGenerating  by remember { mutableStateOf(false) }
+    var hasPermission by remember { mutableStateOf(false) }
+    val listState     = rememberLazyListState()
+
+    // Permission launcher
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> hasPermission = granted }
+
+    // Check permission on first compose
+    LaunchedEffect(Unit) {
+        val pm = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+        hasPermission = (pm == android.content.pm.PackageManager.PERMISSION_GRANTED)
+    }
+
+    // Scroll to bottom on new messages
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
     }
 
-    fun sendMessage() {
-        val text = inputText.trim().ifEmpty { return }
-        inputText = ""
+    // ── Core send logic shared by voice + text ───────────────────────────────
+    fun sendMessage(text: String) {
+        if (text.isBlank() || !modelState.isLoaded || isGenerating) return
 
-        if (text.equals("STOP NOW", ignoreCase = true)) {
-            max.stopNow()
-            scope.launch { max.modelManager.stopStream() }
-            return
+        if (text.trim().equals("STOP NOW", ignoreCase = true)) {
+            max.stopNow(); max.voiceEngine.stopSpeaking(); max.voiceEngine.stopListening(); return
         }
 
-        messages += UiMessage("user", text)
-        messages += UiMessage("assistant", "")
-        val targetIndex = messages.lastIndex
+        messages.add(UiMessage("user", text))
+        val replyIdx = messages.size
+        messages.add(UiMessage("assistant", ""))
         isGenerating = true
 
         scope.launch {
             try {
+                val history = messages.dropLast(1).map {
+                    com.nexa.sdk.bean.ChatMessage(it.role, it.content)
+                }
                 val chatMessages = buildList {
-                    add(ChatMessage("system", MaxIdentity.buildSystemPrompt()))
-                    messages.dropLast(1).forEach { add(ChatMessage(it.role, it.content)) }
+                    add(com.nexa.sdk.bean.ChatMessage("system", MaxIdentity.buildSystemPrompt()))
+                    addAll(history)
                 }
                 val prompt = max.modelManager.applyChatTemplate(chatMessages)
                     ?: chatMessages.joinToString("\n") { "${it.role}: ${it.content}" }
@@ -364,59 +396,65 @@ private fun ChatTab(max: MaxSystem) {
                 max.modelManager.generateStreamFlow(prompt).collect { result ->
                     when (result) {
                         is LlmStreamResult.Token -> {
-                            messages[targetIndex] = messages[targetIndex].copy(
-                                content = messages[targetIndex].content + result.text
-                            )
+                            val cur = messages[replyIdx]
+                            messages[replyIdx] = cur.copy(content = cur.content + result.text)
                         }
                         is LlmStreamResult.Completed -> {
                             isGenerating = false
-                            max.actionLog.record(
-                                action      = "Chat response",
-                                requestedBy = "Max",
-                                riskLevel   = "Low",
-                                approved    = true,
-                                outcome     = "Tokens delivered"
-                            )
+                            val fullReply = messages[replyIdx].content
+                            if (voiceConfig.autoSpeak && fullReply.isNotBlank()) {
+                                max.voiceEngine.speak(fullReply) {
+                                    if (voiceConfig.handsFree && hasPermission) {
+                                        max.voiceEngine.startListening(
+                                            onResult = { spokenText -> sendMessage(spokenText) }
+                                        )
+                                    }
+                                }
+                            }
                         }
                         is LlmStreamResult.Error -> {
                             isGenerating = false
-                            messages[targetIndex] = messages[targetIndex].copy(
-                                content = "⚠ ${result.throwable.message}"
-                            )
+                            messages[replyIdx] = messages[replyIdx].copy(content = "⚠ ${result.throwable.message}")
                         }
                     }
                 }
             } catch (e: Exception) {
                 isGenerating = false
-                if (targetIndex < messages.size) {
-                    messages[targetIndex] = messages[targetIndex].copy(content = "⚠ ${e.message}")
-                }
+                if (messages.size > replyIdx)
+                    messages[replyIdx] = messages[replyIdx].copy(content = "⚠ ${e.message}")
             }
         }
     }
 
+    // ── Layout ───────────────────────────────────────────────────────────────
     Column(modifier = Modifier.fillMaxSize()) {
-        if (!modelState.isLoaded) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+
+        // ── Message list ─────────────────────────────────────────────────────
+        if (messages.isEmpty()) {
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        Icons.Default.SmartToy, null,
-                        modifier = Modifier.size(48.dp),
-                        tint = MaterialTheme.colorScheme.outline
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        if (modelState.isLoading)
-                            "Loading ${modelState.loadedModel?.name ?: "model"}…"
-                        else
-                            "No model loaded\nGo to Models tab to load one",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.outline,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    )
-                    if (modelState.isLoading) {
+                    if (!modelState.isLoaded) {
+                        Icon(Icons.Default.Psychology, null,
+                            modifier = Modifier.size(56.dp),
+                            tint = MaterialTheme.colorScheme.outline)
                         Spacer(Modifier.height(12.dp))
-                        CircularProgressIndicator()
+                        Text("Load a model to start",
+                            color = MaterialTheme.colorScheme.outline,
+                            style = MaterialTheme.typography.bodyLarge)
+                        Text("Models tab → pick a .gguf",
+                            color = MaterialTheme.colorScheme.outline,
+                            style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Icon(Icons.Default.Mic, null,
+                            modifier = Modifier.size(56.dp),
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                        Spacer(Modifier.height(12.dp))
+                        Text("Tap the mic and talk to Max",
+                            color = MaterialTheme.colorScheme.outline,
+                            style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }
@@ -424,60 +462,203 @@ private fun ChatTab(max: MaxSystem) {
             LazyColumn(
                 state    = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding    = PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 items(messages) { msg -> ChatBubble(msg) }
                 if (isGenerating) {
                     item {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(modifier = Modifier.padding(start = 8.dp, top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Thinking…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Max is thinking…", fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.outline)
                         }
                     }
                 }
             }
         }
 
+        // ── Live transcript ──────────────────────────────────────────────────
+        AnimatedVisibility(
+            visible = voiceMode == VoiceEngine.Mode.LISTENING && transcript.isNotBlank()
+        ) {
+            Surface(
+                modifier  = Modifier.fillMaxWidth(),
+                color     = MaterialTheme.colorScheme.surfaceVariant,
+                tonalElevation = 2.dp
+            ) {
+                Text(
+                    text     = transcript,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style    = MaterialTheme.typography.bodyMedium,
+                    color    = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // ── Error banner ─────────────────────────────────────────────────────
+        voiceError?.let { err ->
+            Surface(
+                modifier  = Modifier.fillMaxWidth(),
+                color     = MaterialTheme.colorScheme.errorContainer
+            ) {
+                Text(
+                    text     = err,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    style    = MaterialTheme.typography.labelSmall,
+                    color    = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+        }
+
         HorizontalDivider()
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        // ── Voice controls ───────────────────────────────────────────────────
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            OutlinedTextField(
-                value           = inputText,
-                onValueChange   = { inputText = it },
-                modifier        = Modifier.weight(1f),
-                enabled         = modelState.isLoaded && !isGenerating,
-                placeholder     = { Text(if (modelState.isLoaded) "Message Max…" else "Load a model first") },
-                maxLines        = 5,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { sendMessage() }),
-                shape           = RoundedCornerShape(24.dp)
+            // Mic button (pulsing when listening, different color when speaking)
+            val micScale by animateFloatAsState(
+                targetValue = when (voiceMode) {
+                    VoiceEngine.Mode.LISTENING -> 1f + (rms.coerceIn(0f, 10f) / 30f)
+                    else -> 1f
+                },
+                animationSpec = spring(stiffness = Spring.StiffnessHigh),
+                label = "micScale"
             )
-            if (isGenerating) {
-                IconButton(onClick = { isGenerating = false; scope.launch { max.modelManager.stopStream() } }) {
-                    Icon(Icons.Default.Stop, "Stop", tint = MaterialTheme.colorScheme.error)
-                }
-            } else {
-                IconButton(
-                    onClick  = { sendMessage() },
-                    enabled  = modelState.isLoaded && inputText.isNotBlank()
-                ) {
-                    Icon(
-                        Icons.Default.Send, "Send",
-                        tint = if (modelState.isLoaded && inputText.isNotBlank())
-                            MaterialTheme.colorScheme.primary
-                        else
-                            MaterialTheme.colorScheme.outline
+
+            val micColor = when {
+                !modelState.isLoaded -> MaterialTheme.colorScheme.outline
+                voiceMode == VoiceEngine.Mode.LISTENING -> MaterialTheme.colorScheme.error
+                voiceMode == VoiceEngine.Mode.SPEAKING  -> MaterialTheme.colorScheme.tertiary
+                isGenerating -> MaterialTheme.colorScheme.secondary
+                else -> MaterialTheme.colorScheme.primary
+            }
+
+            Box(contentAlignment = Alignment.Center) {
+                // Ripple ring when listening
+                if (voiceMode == VoiceEngine.Mode.LISTENING) {
+                    val infiniteTransition = rememberInfiniteTransition(label = "ripple")
+                    val rippleAlpha by infiniteTransition.animateFloat(
+                        initialValue = 0.3f, targetValue = 0f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(1000),
+                            repeatMode = RepeatMode.Restart
+                        ), label = "rippleAlpha"
+                    )
+                    val rippleScale by infiniteTransition.animateFloat(
+                        initialValue = 1f, targetValue = 2f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(1000),
+                            repeatMode = RepeatMode.Restart
+                        ), label = "rippleScale"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .graphicsLayer { scaleX = rippleScale; scaleY = rippleScale; alpha = rippleAlpha }
+                            .background(micColor.copy(alpha = 0.2f), shape = androidx.compose.foundation.shape.CircleShape)
                     )
                 }
+
+                FloatingActionButton(
+                    onClick = {
+                        when {
+                            !hasPermission -> permLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            voiceMode == VoiceEngine.Mode.LISTENING -> max.voiceEngine.stopListening()
+                            voiceMode == VoiceEngine.Mode.SPEAKING  -> max.voiceEngine.stopSpeaking()
+                            isGenerating -> { /* do nothing while generating */ }
+                            else -> max.voiceEngine.startListening(
+                                onResult = { spokenText -> sendMessage(spokenText) }
+                            )
+                        }
+                    },
+                    modifier = Modifier.size(72.dp).graphicsLayer { scaleX = micScale; scaleY = micScale },
+                    containerColor = micColor
+                ) {
+                    when (voiceMode) {
+                        VoiceEngine.Mode.LISTENING ->
+                            Icon(Icons.Default.Stop, "Stop listening",
+                                modifier = Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onError)
+                        VoiceEngine.Mode.SPEAKING  ->
+                            Icon(Icons.Default.VolumeOff, "Stop speaking",
+                                modifier = Modifier.size(32.dp))
+                        else ->
+                            Icon(Icons.Default.Mic, "Speak to Max",
+                                modifier = Modifier.size(32.dp))
+                    }
+                }
             }
+
+            Spacer(Modifier.height(4.dp))
+
+            // Status label
+            Text(
+                text = when {
+                    !hasPermission -> "Tap mic to grant permission"
+                    !modelState.isLoaded -> "No model loaded"
+                    voiceMode == VoiceEngine.Mode.LISTENING -> "Listening…"
+                    voiceMode == VoiceEngine.Mode.SPEAKING  -> "Max is speaking — tap to stop"
+                    isGenerating -> "Generating…"
+                    else -> "Tap to speak"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline
+            )
+
+            Spacer(Modifier.height(6.dp))
+
+            // Toggles row
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+            ) {
+                FilterChip(
+                    selected = voiceConfig.autoSpeak,
+                    onClick  = { max.voiceEngine.updateConfig { copy(autoSpeak = !autoSpeak) } },
+                    label    = { Text("Auto-speak", fontSize = 11.sp) },
+                    leadingIcon = { Icon(Icons.Default.VolumeUp, null, modifier = Modifier.size(14.dp)) }
+                )
+                FilterChip(
+                    selected = voiceConfig.handsFree,
+                    onClick  = { max.voiceEngine.updateConfig { copy(handsFree = !handsFree) } },
+                    label    = { Text("Hands-free", fontSize = 11.sp) },
+                    leadingIcon = { Icon(Icons.Default.Hearing, null, modifier = Modifier.size(14.dp)) }
+                )
+                FilterChip(
+                    selected = voiceConfig.preferOffline,
+                    onClick  = { max.voiceEngine.updateConfig { copy(preferOffline = !preferOffline) } },
+                    label    = { Text("Offline STT", fontSize = 11.sp) }
+                )
+            }
+        }
+
+        HorizontalDivider()
+
+        // ── Text input (secondary) ────────────────────────────────────────────
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value         = inputText,
+                onValueChange = { inputText = it },
+                modifier      = Modifier.weight(1f),
+                enabled       = modelState.isLoaded && !isGenerating && voiceMode == VoiceEngine.Mode.IDLE,
+                placeholder   = { Text("or type…", fontSize = 13.sp) },
+                singleLine    = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = {
+                    sendMessage(inputText.trim()); inputText = ""
+                })
+            )
+            Spacer(Modifier.width(6.dp))
+            IconButton(
+                onClick  = { sendMessage(inputText.trim()); inputText = "" },
+                enabled  = inputText.isNotBlank() && modelState.isLoaded && !isGenerating && voiceMode == VoiceEngine.Mode.IDLE
+            ) { Icon(Icons.Default.Send, "Send") }
         }
     }
 }

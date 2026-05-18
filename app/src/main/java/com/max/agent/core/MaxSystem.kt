@@ -17,6 +17,7 @@ import com.max.agent.selffix.WebTroubleshooter
 import com.max.agent.system.ResourceMonitor
 import com.max.agent.system.SystemController
 import com.max.agent.terminal.TerminalEngine
+import com.max.agent.voice.VoiceEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -65,6 +66,7 @@ class MaxSystem private constructor(private val context: Context) {
     val actionLog: ActionLog = ActionLog(context)
     val sandbox: Sandbox = Sandbox(context)
     val networkGuard: NetworkGuard = NetworkGuard(context)
+    val voiceEngine = VoiceEngine(context)
 
     // New subsystems
     val terminal: TerminalEngine = TerminalEngine(context)
@@ -99,6 +101,7 @@ class MaxSystem private constructor(private val context: Context) {
         scope.launch {
             try {
                 sandbox.initialize()
+                voiceEngine.initialize()
                 modelManager.scan()
                 networkGuard.recallInternet()
                 failureDetector.installCrashHandler()
@@ -138,6 +141,7 @@ class MaxSystem private constructor(private val context: Context) {
         networkStateMonitor.stopMonitoring()
         modelManager.releaseCurrent()
         networkGuard.recallInternet()
+        voiceEngine.destroy()
         actionLog.record("System shutdown", "MaxSystem", "Low", true, "Clean shutdown")
     }
 
