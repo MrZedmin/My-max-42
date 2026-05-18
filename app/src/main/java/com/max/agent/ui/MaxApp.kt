@@ -358,8 +358,9 @@ private fun ChatTab(max: MaxSystem) {
     ) { granted -> hasPermission = granted }
 
     // Check permission on first compose
+    val ctx = LocalContext.current
     LaunchedEffect(Unit) {
-        val pm = LocalContext.current.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+        val pm = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
         hasPermission = (pm == android.content.pm.PackageManager.PERMISSION_GRANTED)
     }
 
