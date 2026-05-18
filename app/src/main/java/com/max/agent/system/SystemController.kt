@@ -94,10 +94,7 @@ class SystemController(private val context: Context) {
     fun isBluetoothEnabled(): Boolean = btManager?.adapter?.isEnabled == true
 
     fun openBluetoothPanel() {
-        val intent = if (Build.VERSION.SDK_INT >= 29)
-            Intent(Settings.Panel.ACTION_BLUETOOTH)
-        else
-            Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
+        val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
