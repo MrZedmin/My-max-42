@@ -83,6 +83,7 @@ class MaxSystem private constructor(private val context: Context) {
         scope.launch {
             try {
                 sandbox.initialize()
+                modelManager.scan()
                 networkGuard.recallInternet()   // Start offline
 
                 actionLog.record(
