@@ -3,6 +3,7 @@ package com.max.agent.voice
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -84,6 +85,10 @@ class VoiceEngine(private val context: Context) {
      * [onResult] is called with the final transcript when speech ends.
      */
     fun startListening(onResult: (String) -> Unit, onError: () -> Unit = {}) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Handler(Looper.getMainLooper()).post { startListening(onResult, onError) }
+            return
+        }
         if (_mode.value == Mode.LISTENING) return
         if (!_sttAvailable.value) { _error.value = "Speech recognition not available on this device."; return }
 
@@ -153,7 +158,7 @@ class VoiceEngine(private val context: Context) {
      */
     fun speak(text: String, onDone: () -> Unit = {}) {
         val t = tts ?: return
-        if (!_ttsReady.value) { onDone(); return }
+        if (!_ttsReady.value) { Handler(Looper.getMainLooper()).post { onDone() }; return }
 
         val clean = text
             .replace(Regex("```[\\s\\S]*?```"), "")  // strip code blocks
@@ -161,15 +166,15 @@ class VoiceEngine(private val context: Context) {
             .replace(Regex("\\[(.*?)]\\(.*?\\)"), "$1") // links → label only
             .trim()
 
-        if (clean.isBlank()) { onDone(); return }
+        if (clean.isBlank()) { Handler(Looper.getMainLooper()).post { onDone() }; return }
 
         val id = UUID.randomUUID().toString()
         _mode.value = Mode.SPEAKING
 
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(u: String?) { _mode.value = Mode.SPEAKING }
-            override fun onDone(u: String?) { _mode.value = Mode.IDLE; onDone() }
-            override fun onError(u: String?) { _mode.value = Mode.IDLE; onDone() }
+            override fun onDone(u: String?) { _mode.value = Mode.IDLE; Handler(Looper.getMainLooper()).post { onDone() } }
+            override fun onError(u: String?) { _mode.value = Mode.IDLE; Handler(Looper.getMainLooper()).post { onDone() } }
         })
         t.speak(clean, TextToSpeech.QUEUE_FLUSH, null, id)
     }
