@@ -160,7 +160,10 @@ class MaxSystem private constructor(private val context: Context) {
     val webTroubleshooter: WebTroubleshooter = WebTroubleshooter(networkGuard)
     val patchGenerator: PatchGenerator = PatchGenerator(modelManager, hotSwapper)
     val selfCorrectionMachine: SelfCorrectionMachine = SelfCorrectionMachine(
-        failureDetector, webTroubleshooter, patchGenerator, hotSwapper, terminal
+        context           = context,
+        failureDetector   = failureDetector,
+        webTroubleshooter = webTroubleshooter,
+        terminal          = terminal
     )
     val agency: Agency = Agency(
         context          = context,

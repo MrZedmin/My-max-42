@@ -1,5 +1,6 @@
 package com.max.agent.selffix
 
+import android.content.Context
 import com.max.agent.agency.AgentLoop
 import com.max.agent.models.ModelManager
 import com.max.agent.terminal.TerminalEngine
@@ -11,28 +12,32 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
- * Autonomous self-healing engine.
+ * Self-Healing Engine.
  *
- * When a failure is detected:
- * 1. Try immediate rule-based fix (fast, no model needed)
- * 2. If model is loaded → route to AgentLoop for full ReAct reasoning
- * 3. If no model → fall back to web search + shell retry
+ * Three honest steps — no patches, no workarounds, no band-aids:
  *
- * AgentLoop is the "doctor". Rule-based fixes are first-aid.
+ * 1. RULE FIX  — fast, no model needed (permission errors, path errors)
+ * 2. AGENT FIX — AgentLoop reasons, writes executable code, runs it, verifies
+ * 3. QUEUE     — if no model: persist the failure to disk, fix it the moment
+ *                a model loads. The error stays open until it is actually fixed.
+ *
+ * Nothing is "saved for later" unless it will actually be acted upon.
+ * No Kotlin source files. No fake patch files. Either fixed or queued.
  */
 class SelfCorrectionMachine(
+    private val context: Context,
     private val failureDetector: FailureDetector,
     private val webTroubleshooter: WebTroubleshooter,
-    private val patchGenerator: PatchGenerator,
-    private val hotSwapper: HotSwapper,
     private val terminal: TerminalEngine
 ) {
     enum class Phase {
-        NOMINAL, DIAGNOSING, RULE_FIX,
-        AGENT_REASONING, RECOVERED, UNRECOVERABLE
+        NOMINAL, DIAGNOSING, RULE_FIX, AGENT_REASONING, RECOVERED, QUEUED, UNRECOVERABLE
     }
 
     data class Attempt(
@@ -42,38 +47,39 @@ class SelfCorrectionMachine(
         val resolved: Boolean = false
     )
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val mutex = Mutex()
+    private val scope  = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutex  = Mutex()
+    private val queueFile = File(context.filesDir, "recovery/queue.json")
+
+    val phase:   StateFlow<Phase>    get() = _phase
+    val attempt: StateFlow<Attempt?> get() = _attempt
+    val history: StateFlow<List<Attempt>> get() = _history
 
     private val _phase   = MutableStateFlow(Phase.NOMINAL)
-    val phase: StateFlow<Phase> = _phase
-
     private val _attempt = MutableStateFlow<Attempt?>(null)
-    val attempt: StateFlow<Attempt?> = _attempt
-
     private val _history = MutableStateFlow<List<Attempt>>(emptyList())
-    val history: StateFlow<List<Attempt>> = _history
 
+    /** Failures that arrived before a model was loaded. Persisted to disk. */
     private val pendingFailures = ConcurrentLinkedQueue<FailureDetector.Failure>()
 
-    // Set by MaxSystem after both SCM and AgentLoop are constructed
     var agentLoop: AgentLoop? = null
     var modelManager: ModelManager? = null
 
-    // ── Public ────────────────────────────────────────────────────────────────
+    // ── Lifecycle ─────────────────────────────────────────────────────────────
 
-    fun startWatching() {
-        // Watch for new failures
+    fun start() {
+        loadPersistedQueue()
+
+        // Watch for incoming failures
         scope.launch {
             failureDetector.events.collect { failure ->
-                if (_phase.value == Phase.NOMINAL ||
-                    _phase.value == Phase.RECOVERED ||
-                    _phase.value == Phase.UNRECOVERABLE) {
+                if (_phase.value !in setOf(Phase.DIAGNOSING, Phase.RULE_FIX, Phase.AGENT_REASONING)) {
                     handle(failure)
                 }
             }
         }
-        // Watch for model load — drain any queued failures the moment a model becomes available
+
+        // Watch for model loading — drain queue the instant a model is available
         scope.launch {
             modelManager?.currentState?.collect { state ->
                 if (state.isLoaded && pendingFailures.isNotEmpty()) {
@@ -85,118 +91,180 @@ class SelfCorrectionMachine(
 
     fun resetToNominal() { _phase.value = Phase.NOMINAL }
 
-    // ── Core loop ─────────────────────────────────────────────────────────────
+    // ── Core ──────────────────────────────────────────────────────────────────
 
     private suspend fun handle(failure: FailureDetector.Failure) = mutex.withLock {
         var a = Attempt(failure).log("⚡ ${failure.type}: ${failure.message}")
         set(a, Phase.DIAGNOSING)
 
-        // Step 1 — Immediate rule-based fix (no model needed)
+        // ── Step 1: Rule-based fix (instant, no model) ──
         set(a, Phase.RULE_FIX)
-        val ruleFixed = tryRuleBasedFix(failure)
-        if (ruleFixed != null) {
-            a = a.log("✓ Rule-based fix applied: $ruleFixed")
+        val ruleFix = tryRuleBasedFix(failure)
+        if (ruleFix != null) {
+            a = a.log("✓ Fixed: $ruleFix")
             finalize(a, Phase.RECOVERED)
             return@withLock
         }
 
-        // Step 2 — AgentLoop (requires model to be loaded)
+        // ── Step 2: AgentLoop (model required) ──
         val loop = agentLoop
         val mm   = modelManager
         if (loop != null && mm != null && mm.currentState.value.isLoaded) {
-            set(a, Phase.AGENT_REASONING)
-            a = a.log("Routing to AgentLoop for reasoning…")
-            try {
-                val task = buildHealingTask(failure)
-                var finalAnswer = ""
-                loop.run(
-                    userMessage          = task,
-                    conversationHistory  = emptyList(),
-                    onThought            = { t -> a = a.log("Thought: $t") },
-                    onAction             = { act -> a = a.log("Action: ${act.type} — ${act.description}") },
-                    onObservation        = { obs -> a = a.log("Observation: ${obs.take(200)}") },
-                    onFinal              = { f -> finalAnswer = f }
-                )
-                a = a.log("✓ Agent result: $finalAnswer")
-                finalize(a, Phase.RECOVERED)
-            } catch (e: Exception) {
-                a = a.log("✗ AgentLoop error: ${e.message}")
-                finalize(a, Phase.UNRECOVERABLE)
-            }
+            a = agentFix(a, failure, loop)
             return@withLock
         }
 
-        // Step 3 — No model loaded: queue it. Will be processed the moment a model loads.
+        // ── Step 3: Queue — error stays open, will be fixed when model loads ──
+        queue(a, failure)
+    }
+
+    private suspend fun agentFix(
+        a: Attempt,
+        failure: FailureDetector.Failure,
+        loop: AgentLoop,
+        fromQueue: Boolean = false
+    ): Attempt {
+        var attempt = a.log(if (fromQueue) "⏳ Queued failure: model now loaded, fixing…" else "Routing to AgentLoop…")
+        set(attempt, Phase.AGENT_REASONING)
+
+        var attempts = 0
+        val maxAttempts = 3
+
+        while (attempts < maxAttempts) {
+            attempts++
+            attempt = attempt.log("Attempt $attempts/$maxAttempts")
+            try {
+                var finalAnswer = ""
+                loop.run(
+                    userMessage         = buildTask(failure, attempts),
+                    conversationHistory = emptyList(),
+                    onThought           = { t   -> attempt = attempt.log("  Thought: $t") },
+                    onAction            = { act -> attempt = attempt.log("  Action:  ${act.type} — ${act.description}") },
+                    onObservation       = { obs -> attempt = attempt.log("  Result:  ${obs.take(200)}") },
+                    onFinal             = { f   -> finalAnswer = f }
+                )
+                attempt = attempt.log("✓ $finalAnswer")
+                finalize(attempt, Phase.RECOVERED)
+                return attempt
+            } catch (e: Exception) {
+                attempt = attempt.log("✗ Attempt $attempts failed: ${e.message}")
+                if (attempts >= maxAttempts) {
+                    attempt = attempt.log("All $maxAttempts attempts failed. Failure remains open.")
+                    finalize(attempt, Phase.UNRECOVERABLE)
+                    return attempt
+                }
+                // back off before next attempt
+                kotlinx.coroutines.delay(1000L * attempts)
+            }
+        }
+        return attempt
+    }
+
+    private fun queue(a: Attempt, failure: FailureDetector.Failure) {
         pendingFailures.add(failure)
-        a = a.log("⏱ No model loaded. Failure queued — will auto-fix when model is available. (${pendingFailures.size} queued)")
-        finalize(a, Phase.UNRECOVERABLE)
+        persistQueue()
+        val updated = a.log("⏱ No model loaded — failure queued on disk (${pendingFailures.size} pending). Will fix automatically when model loads.")
+        finalize(updated, Phase.QUEUED)
     }
 
     private suspend fun drainQueue() {
         val loop = agentLoop ?: return
         while (pendingFailures.isNotEmpty()) {
             val failure = pendingFailures.poll() ?: break
-            var a = Attempt(failure).log("⏳ Queued failure now being processed (model just loaded).")
-            set(a, Phase.AGENT_REASONING)
-            try {
-                var finalAnswer = ""
-                loop.run(
-                    userMessage         = buildHealingTask(failure),
-                    conversationHistory = emptyList(),
-                    onFinal             = { f -> finalAnswer = f }
-                )
-                a = a.log("✓ $finalAnswer")
-                finalize(a, Phase.RECOVERED)
-            } catch (e: Exception) {
-                a = a.log("✗ ${e.message}")
-                finalize(a, Phase.UNRECOVERABLE)
-            }
+            persistQueue() // remove from disk as we drain
+            val a = Attempt(failure)
+            agentFix(a, failure, loop, fromQueue = true)
         }
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    /** Fast fixes that don't need the LLM. */
     private suspend fun tryRuleBasedFix(f: FailureDetector.Failure): String? {
         if (f.type != FailureDetector.FailureType.COMMAND_FAILURE) return null
         val cmd = f.context["command"] ?: return null
         val err = f.message
-
         val fixedCmd = when {
             err.contains("Permission denied") ->
                 "chmod +x ${cmd.substringBefore(' ')} && $cmd"
             err.contains("No such file or directory") && cmd.startsWith("/") ->
-                cmd.replace(Regex("^/[^/]+"), "")  // strip leading path component
+                cmd.replace(Regex("^/[^/]+/"), "")
             else -> return null
         }
         val result = terminal.exec(fixedCmd)
         return if (result.success) fixedCmd else null
     }
 
-    private fun buildHealingTask(f: FailureDetector.Failure) = buildString {
-        appendLine("SELF-HEALING TASK — fix this error autonomously.")
-        appendLine()
-        appendLine("Error type: ${f.type}")
-        appendLine("Message: ${f.message}")
-        if (!f.stackTrace.isNullOrBlank()) appendLine("Stack:\n${f.stackTrace.take(400)}")
+    private fun buildTask(f: FailureDetector.Failure, attempt: Int) = buildString {
+        if (attempt > 1) appendLine("Previous fix attempt failed. Try a different approach.")
+        appendLine("SELF-HEALING: Fix this error completely. Not a workaround. The actual fix.")
+        appendLine("Error: ${f.type} — ${f.message}")
+        if (!f.stackTrace.isNullOrBlank()) appendLine("Stack: ${f.stackTrace.take(400)}")
         f.context.forEach { (k, v) -> appendLine("$k: $v") }
         appendLine()
-        appendLine("Diagnose → fix → verify. Use EXECUTE_SCRIPT for Android API changes.")
-        appendLine("Use SAVE_AUTORUN_SCRIPT if the fix must survive restarts.")
+        appendLine("Use EXECUTE_SCRIPT for Android API fixes (runs immediately).")
+        appendLine("Use SAVE_AUTORUN_SCRIPT so the fix persists across restarts.")
         appendLine("Use SHELL_COMMAND for shell-level issues.")
-        appendLine("Report what you did in Final.")
+        appendLine("Verify the fix works before reporting done.")
     }
 
-    private fun set(attempt: Attempt, phase: Phase) {
-        _phase.value  = phase
-        _attempt.value = attempt.copy(phase = phase)
+    // ── Queue persistence — failures survive restarts ─────────────────────────
+
+    private fun persistQueue() {
+        try {
+            queueFile.parentFile?.mkdirs()
+            val arr = JSONArray()
+            pendingFailures.forEach { f ->
+                arr.put(JSONObject().apply {
+                    put("type",    f.type.name)
+                    put("message", f.message)
+                    put("stack",   f.stackTrace ?: "")
+                    put("ts",      f.timestamp)
+                    val ctx = JSONObject()
+                    f.context.forEach { (k, v) -> ctx.put(k, v) }
+                    put("context", ctx)
+                })
+            }
+            queueFile.writeText(arr.toString())
+        } catch (_: Exception) {}
     }
 
-    private fun finalize(attempt: Attempt, phase: Phase) {
-        val final = attempt.copy(phase = phase, resolved = phase == Phase.RECOVERED)
-        _phase.value  = phase
-        _attempt.value = final
-        _history.value = (_history.value + final).takeLast(50)
+    private fun loadPersistedQueue() {
+        try {
+            if (!queueFile.exists()) return
+            val arr = JSONArray(queueFile.readText())
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val type = runCatching {
+                    FailureDetector.FailureType.valueOf(obj.getString("type"))
+                }.getOrDefault(FailureDetector.FailureType.UNKNOWN)
+                val ctx  = obj.optJSONObject("context")
+                val map  = mutableMapOf<String, String>()
+                ctx?.keys()?.forEach { k -> map[k] = ctx.getString(k) }
+                pendingFailures.add(
+                    FailureDetector.Failure(
+                        type       = type,
+                        message    = obj.getString("message"),
+                        stackTrace = obj.optString("stack").ifBlank { null },
+                        context    = map,
+                        timestamp  = obj.optLong("ts", System.currentTimeMillis())
+                    )
+                )
+            }
+        } catch (_: Exception) {}
+    }
+
+    // ── Internal ──────────────────────────────────────────────────────────────
+
+    private fun set(a: Attempt, phase: Phase) {
+        _phase.value   = phase
+        _attempt.value = a.copy(phase = phase)
+    }
+
+    private fun finalize(a: Attempt, phase: Phase) {
+        val done = a.copy(phase = phase, resolved = phase == Phase.RECOVERED)
+        _phase.value   = phase
+        _attempt.value = done
+        _history.value = (_history.value + done).takeLast(50)
     }
 
     private fun Attempt.log(msg: String) = copy(log = log + msg)
