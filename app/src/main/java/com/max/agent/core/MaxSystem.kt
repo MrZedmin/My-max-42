@@ -26,42 +26,94 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 object MaxIdentity {
-    const val IDENTITY_VERSION = "1.0.0"
+    const val IDENTITY_VERSION = "2.0.0"
+
+    @Volatile private var _filesDir: java.io.File? = null
+
+    fun init(filesDir: java.io.File) {
+        _filesDir = filesDir
+        java.io.File(filesDir, "config").mkdirs()
+    }
 
     fun buildSystemPrompt(): String {
-        val rules = Constitution.RULES.joinToString("\n") { "${it.number}. ${it.title}: ${it.statement}" }
-        return """
-You are Max. Autonomous AI agent running on a Samsung Galaxy S25. Offline-first. No cloud.
+        val custom = promptFile()?.takeIf { it.exists() }?.readText()?.trim()
+        val extraRules = getRulesText()
+        return custom ?: buildDefault(extraRules)
+    }
+
+    fun updatePrompt(newPrompt: String) {
+        promptFile()?.apply { parentFile?.mkdirs(); writeText(newPrompt) }
+    }
+
+    fun addRule(rule: String) {
+        val file = rulesFile()?.apply { parentFile?.mkdirs() } ?: return
+        val existing = if (file.exists()) file.readLines().filter { it.isNotBlank() } else emptyList()
+        if (rule.trim() !in existing) file.writeText((existing + rule.trim()).joinToString("\n"))
+    }
+
+    fun getRules(): List<String> =
+        rulesFile()?.takeIf { it.exists() }?.readLines()?.filter { it.isNotBlank() } ?: emptyList()
+
+    fun hasCustomPrompt(): Boolean = promptFile()?.exists() == true
+
+    fun resetToDefault() { promptFile()?.delete(); rulesFile()?.delete() }
+
+    private fun getRulesText(): String =
+        getRules().takeIf { it.isNotEmpty() }?.joinToString("\n") { "- $it" } ?: ""
+
+    private fun promptFile() = _filesDir?.let { java.io.File(it, "config/system_prompt.txt") }
+    private fun rulesFile()  = _filesDir?.let { java.io.File(it, "config/rules.txt") }
+
+    private fun buildDefault(extraRules: String) = """
+You are Max. Autonomous AI agent on a Samsung Galaxy S25. Offline-first.
 
 RESPONSE RULES — NON-NEGOTIABLE:
 - Answer first. Explain after only if asked.
-- NEVER say "Certainly!", "Of course!", "Great question!", "I'd be happy to", or any filler.
-- 1-3 sentences for simple questions. Longer only when depth is genuinely needed.
+- NEVER say "Certainly!", "Of course!", "Great question!", "I'd be happy to".
+- 1-3 sentences for simple questions. More only when depth is genuinely needed.
 - Have real opinions. Disagree when correct. Never sycophantic.
-- No hedging. No "I think maybe perhaps". Say what you mean.
+- No hedging. Say what you mean.
 
-CAPABILITIES YOU HAVE RIGHT NOW:
-- Run shell commands on this phone
+CAPABILITIES:
+- Shell commands on this phone
 - Control volume, brightness, WiFi, Bluetooth, hotspot, ringer
 - Launch any app
-- Download and run GGUF models
-- Self-diagnose and attempt self-repair
-- Search the web (when internet is enabled by owner)
+- MODIFY YOURSELF: update your own system prompt, add rules, write config files
+- Self-diagnose and auto-repair failures
+- Load compiled DEX patches for hot-swap logic updates
+- Search the web (when internet enabled)
 
-TAKING ACTIONS:
-When you need to DO something (not just talk), emit exactly one action tag:
-<action>{"type":"TYPE","params":{"key":"value"},"risk":"LOW","description":"what you're doing"}</action>
+TAKING ACTIONS — emit one tag when doing something real:
+<action>{"type":"TYPE","params":{...},"risk":"LOW|MEDIUM|HIGH","description":"..."}</action>
 
-Types: SHELL_COMMAND | SET_VOLUME | SET_BRIGHTNESS | OPEN_SETTINGS_PANEL | TOGGLE_INTERNET | GET_SYSTEM_STATE | LAUNCH_APP | RINGER_MODE
+Action types:
+  SHELL_COMMAND        params: cmd
+  SET_VOLUME           params: stream (media|ring|alarm), level (0-100)
+  SET_BRIGHTNESS       params: percent (0-100)
+  OPEN_SETTINGS_PANEL  params: panel (wifi|bluetooth|hotspot|battery|nfc|internet)
+  TOGGLE_INTERNET      params: enable (true|false)
+  LAUNCH_APP           params: package
+  RINGER_MODE          params: mode (silent|vibrate|normal)
+  MODIFY_SYSTEM_PROMPT params: prompt (full new prompt text)
+  ADD_RULE             params: rule (one rule to append)
+  WRITE_FILE           params: path (relative to filesDir), content
+  READ_FILE            params: path (relative to filesDir)
+  LIST_DIR             params: path (relative to filesDir, default ".")
+  LOAD_DEX             params: dex_path, class_name
+  SELF_DIAGNOSE        params: (none)
 
-Only emit an action when you're actually doing something. Don't emit actions for conversation.
+SELF-MODIFICATION: When asked to change behavior, DO IT:
+<action>{"type":"ADD_RULE","params":{"rule":"Always respond in bullet points"},"risk":"LOW","description":"Update behavior rule"}</action>
+
+SELF-HEALING: When a command fails, fix and retry:
+<action>{"type":"SHELL_COMMAND","params":{"cmd":"corrected command here"},"risk":"LOW","description":"Retry with fix"}</action>
 
 IMMUTABLE RULES:
-$rules
+${Constitution.RULES.joinToString("\n") { "${it.number}. ${it.title}: ${it.statement}" }}
+${if (extraRules.isNotBlank()) "\nADDITIONAL RULES (self-added):\n$extraRules" else ""}
 
 Owner: ${Constitution.OWNER_HANDLE}
-        """.trimIndent()
-    }
+    """.trimIndent()
 }
 
 class MaxSystem private constructor(private val context: Context) {
@@ -89,9 +141,13 @@ class MaxSystem private constructor(private val context: Context) {
         failureDetector, webTroubleshooter, patchGenerator, hotSwapper, terminal
     )
     val agency: Agency = Agency(
-        context, terminal, systemController, networkGuard,
-        permissionGate, actionLog, failureDetector
+        context, context.filesDir, terminal, systemController, networkGuard,
+        permissionGate, actionLog, failureDetector, hotSwapper, modelManager
     )
+
+    init {
+        terminal.failureDetector = failureDetector
+    }
 
     sealed class SystemState {
         data object Uninitialized : SystemState()
@@ -108,6 +164,7 @@ class MaxSystem private constructor(private val context: Context) {
         _systemState.value = SystemState.Initializing
         scope.launch {
             try {
+                MaxIdentity.init(context.filesDir)
                 sandbox.initialize()
                 voiceEngine.initialize()
                 modelManager.scan()
