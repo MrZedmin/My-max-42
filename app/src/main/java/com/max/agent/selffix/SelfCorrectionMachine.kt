@@ -81,10 +81,9 @@ class SelfCorrectionMachine(
 
         // Watch for model loading — drain queue the instant a model is available
         scope.launch {
-            modelManager?.currentState?.collect { state ->
-                if (state.isLoaded && pendingFailures.isNotEmpty()) {
-                    drainQueue()
-                }
+            val mm = modelManager ?: return@launch
+            mm.currentState.collect { state ->
+                if (state.isLoaded && pendingFailures.isNotEmpty()) drainQueue()
             }
         }
     }
@@ -134,14 +133,10 @@ class SelfCorrectionMachine(
             attempts++
             attempt = attempt.log("Attempt $attempts/$maxAttempts")
             try {
-                var finalAnswer = ""
-                loop.run(
-                    userMessage         = buildTask(failure, attempts),
-                    conversationHistory = emptyList(),
-                    onThought           = { t   -> attempt = attempt.log("  Thought: $t") },
-                    onAction            = { act -> attempt = attempt.log("  Action:  ${act.type} — ${act.description}") },
-                    onObservation       = { obs -> attempt = attempt.log("  Result:  ${obs.take(200)}") },
-                    onFinal             = { f   -> finalAnswer = f }
+                var finalAnswer = loop.run(
+                    MaxIdentity.buildSystemPrompt(),
+                    emptyList(),
+                    buildTask(failure, attempts)
                 )
                 attempt = attempt.log("✓ $finalAnswer")
                 finalize(attempt, Phase.RECOVERED)
