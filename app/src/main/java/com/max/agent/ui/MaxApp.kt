@@ -372,85 +372,76 @@ private fun ChatTab(max: MaxSystem) {
 
     // ── Core send logic shared by voice + text ───────────────────────────────
     fun sendMessage(text: String) {
-        if (text.isBlank() || !modelState.isLoaded || isGenerating) return
-
+        if (text.isBlank() || isGenerating) return
         if (text.trim().equals("STOP NOW", ignoreCase = true)) {
-            max.stopNow(); max.voiceEngine.stopSpeaking(); max.voiceEngine.stopListening(); return
+            max.stopNow(); return
         }
 
         messages.add(UiMessage("user", text))
         val replyIdx = messages.size
-        messages.add(UiMessage("assistant", ""))
+        messages.add(UiMessage("assistant", "…"))
         isGenerating = true
+
+        // Build history from current messages (excluding the placeholder we just added)
+        val history = messages.dropLast(1).dropLast(1).map {
+            ChatMessage(it.role, it.content)
+        }
+        val systemPrompt = MaxIdentity.buildSystemPrompt()
+
+        // Wire streaming tokens to the live bubble
+        max.agentLoop.onToken = { token ->
+            val cur = messages[replyIdx]
+            val updated = if (cur.content == "…") token else cur.content + token
+            messages[replyIdx] = cur.copy(content = updated)
+        }
+
+        // Wire reasoning steps — append them as a visible trace
+        max.agentLoop.onStep = { step ->
+            if (step.observation.isNotBlank()) {
+                val cur = messages[replyIdx]
+                val note = "\n[${step.action?.description ?: "thought"}] → ${step.observation.take(120)}"
+                messages[replyIdx] = cur.copy(content = (cur.content.trimEnd('…') + note))
+            }
+        }
+
         generationJob = scope.launch {
             try {
-                val history = messages.dropLast(1).map {
-                    com.nexa.sdk.bean.ChatMessage(it.role, it.content)
-                }
-                val chatMessages = buildList {
-                    add(com.nexa.sdk.bean.ChatMessage("system", MaxIdentity.buildSystemPrompt()))
-                    addAll(history)
-                }
-                val prompt = max.modelManager.applyChatTemplate(chatMessages)
-                    ?: chatMessages.joinToString("\n") { "${it.role}: ${it.content}" }
+                val finalAnswer = max.agentLoop.run(
+                    systemPrompt = systemPrompt,
+                    history      = history,
+                    userMessage  = text
+                )
 
-                max.modelManager.generateStreamFlow(prompt).collect { result ->
-                    when (result) {
-                        is LlmStreamResult.Token -> {
-                            val cur = messages[replyIdx]
-                            messages[replyIdx] = cur.copy(content = cur.content + result.text)
-                        }
-                        is LlmStreamResult.Completed -> {
-                            isGenerating = false
-                            val rawReply = messages[replyIdx].content
+                // Render clean final answer
+                val clean = finalAnswer
+                    .replace(Regex("\\s*<action>[\\s\\S]*?</action>\\s*"), "")
+                    .replace(Regex("(?i)^thought:.*\n?", RegexOption.MULTILINE), "")
+                    .trim()
+                messages[replyIdx] = messages[replyIdx].copy(
+                    content = clean.ifBlank { "Done." }
+                )
 
-                            // Strip action XML from display IMMEDIATELY — user never sees raw tags
-                            val displayText = rawReply
-                                .replace(Regex("\\s*<action>[\\s\\S]*?</action>\\s*"), " ")
-                                .trim()
-                                .ifBlank { "Done." }
-                            messages[replyIdx] = messages[replyIdx].copy(content = displayText)
+                isGenerating = false
 
-                            // Execute first action silently, append result
-                            val action = max.agency.parseAction(rawReply)
-                            if (action != null) {
-                                scope.launch {
-                                    val result = max.agency.executeAction(action)
-                                    val tag = if (result.success) "✓ ${result.output.take(80)}"
-                                              else "✗ ${result.error?.take(80)}"
-                                    if (result.output.isNotBlank() || !result.success) {
-                                        messages[replyIdx] = messages[replyIdx].copy(
-                                            content = messages[replyIdx].content + "\n\n[$tag]"
-                                        )
-                                    }
-                                }
-                            }
-
-                            val spokenText = displayText
-                            if (voiceConfig.autoSpeak && spokenText.isNotBlank()) {
-                                max.voiceEngine.speak(spokenText) {
-                                    if (voiceConfig.handsFree && hasPermission) {
+                val voiceCfg = max.voiceEngine.config.value
+                if (voiceCfg.autoSpeak && clean.isNotBlank()) {
+                    max.voiceEngine.speak(clean) {
+                        if (voiceCfg.handsFree && hasPermission) {
+                            max.voiceEngine.startListening(
+                                onResult = { spoken -> sendMessage(spoken) },
+                                onError  = {
+                                    if (max.voiceEngine.config.value.handsFree)
                                         max.voiceEngine.startListening(
-                                            onResult = { s -> sendMessage(s) },
-                                            onError  = {
-                                                if (voiceConfig.handsFree && hasPermission)
-                                                    max.voiceEngine.startListening(onResult = { s -> sendMessage(s) })
-                                            }
+                                            onResult = { spoken -> sendMessage(spoken) }
                                         )
-                                    }
                                 }
-                            }
-                        }
-                        is LlmStreamResult.Error -> {
-                            isGenerating = false
-                            messages[replyIdx] = messages[replyIdx].copy(content = "⚠ ${result.throwable.message}")
+                            )
                         }
                     }
                 }
             } catch (e: Exception) {
+                messages[replyIdx] = messages[replyIdx].copy(content = "Error: ${e.message}")
                 isGenerating = false
-                if (messages.size > replyIdx)
-                    messages[replyIdx] = messages[replyIdx].copy(content = "⚠ ${e.message}")
             }
         }
     }
