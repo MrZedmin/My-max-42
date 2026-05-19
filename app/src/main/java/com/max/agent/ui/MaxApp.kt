@@ -402,36 +402,39 @@ private fun ChatTab(max: MaxSystem) {
                         }
                         is LlmStreamResult.Completed -> {
                             isGenerating = false
-                            val fullReply = messages[replyIdx].content
+                            val rawReply = messages[replyIdx].content
 
-                            // Execute any action tags Max emitted
-                            val action = max.agency.parseAction(fullReply)
+                            // Strip action XML from display IMMEDIATELY — user never sees raw tags
+                            val displayText = rawReply
+                                .replace(Regex("\\s*<action>[\\s\\S]*?</action>\\s*"), " ")
+                                .trim()
+                                .ifBlank { "Done." }
+                            messages[replyIdx] = messages[replyIdx].copy(content = displayText)
+
+                            // Execute first action silently, append result
+                            val action = max.agency.parseAction(rawReply)
                             if (action != null) {
                                 scope.launch {
                                     val result = max.agency.executeAction(action)
-                                    val status = if (result.success) "✓ ${result.output.take(80)}" else "✗ ${result.error}"
-                                    messages[replyIdx] = messages[replyIdx].copy(
-                                        content = messages[replyIdx].content
-                                            .replace(Regex("<action>[\\s\\S]*?</action>"), "\n[${action.description} → $status]")
-                                    )
+                                    val tag = if (result.success) "✓ ${result.output.take(80)}"
+                                              else "✗ ${result.error?.take(80)}"
+                                    if (result.output.isNotBlank() || !result.success) {
+                                        messages[replyIdx] = messages[replyIdx].copy(
+                                            content = messages[replyIdx].content + "\n\n[$tag]"
+                                        )
+                                    }
                                 }
                             }
 
-                            // Speak without the action XML
-                            val spokenText = fullReply
-                                .replace(Regex("<action>[\\s\\S]*?</action>"), "")
-                                .trim()
+                            val spokenText = displayText
                             if (voiceConfig.autoSpeak && spokenText.isNotBlank()) {
                                 max.voiceEngine.speak(spokenText) {
                                     if (voiceConfig.handsFree && hasPermission) {
                                         max.voiceEngine.startListening(
-                                            onResult = { spokenText -> sendMessage(spokenText) },
+                                            onResult = { s -> sendMessage(s) },
                                             onError  = {
-                                                if (voiceConfig.handsFree && hasPermission) {
-                                                    max.voiceEngine.startListening(
-                                                        onResult = { s -> sendMessage(s) }
-                                                    )
-                                                }
+                                                if (voiceConfig.handsFree && hasPermission)
+                                                    max.voiceEngine.startListening(onResult = { s -> sendMessage(s) })
                                             }
                                         )
                                     }

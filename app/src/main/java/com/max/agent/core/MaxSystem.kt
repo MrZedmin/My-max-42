@@ -101,6 +101,7 @@ Action types:
   LIST_DIR             params: path (relative to filesDir, default ".")
   LOAD_DEX             params: dex_path, class_name
   SELF_DIAGNOSE        params: (none)
+  SET_TTS_VOICE        params: gender, pitch, rate
 
 SELF-MODIFICATION: When asked to change behavior, DO IT:
 <action>{"type":"ADD_RULE","params":{"rule":"Always respond in bullet points"},"risk":"LOW","description":"Update behavior rule"}</action>
@@ -141,8 +142,17 @@ class MaxSystem private constructor(private val context: Context) {
         failureDetector, webTroubleshooter, patchGenerator, hotSwapper, terminal
     )
     val agency: Agency = Agency(
-        context, context.filesDir, terminal, systemController, networkGuard,
-        permissionGate, actionLog, failureDetector, hotSwapper, modelManager
+        context         = context,
+        filesDir        = context.filesDir,
+        terminal        = terminal,
+        systemController = systemController,
+        networkGuard    = networkGuard,
+        permissionGate  = permissionGate,
+        actionLog       = actionLog,
+        failureDetector = failureDetector,
+        hotSwapper      = hotSwapper,
+        modelManager    = modelManager,
+        onSetVoice      = { gender, pitch, rate -> voiceEngine.setVoice(gender, pitch, rate) }
     )
 
     init {
