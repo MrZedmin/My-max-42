@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * Autonomous self-healing engine.
@@ -53,6 +54,8 @@ class SelfCorrectionMachine(
     private val _history = MutableStateFlow<List<Attempt>>(emptyList())
     val history: StateFlow<List<Attempt>> = _history
 
+    private val pendingFailures = ConcurrentLinkedQueue<FailureDetector.Failure>()
+
     // Set by MaxSystem after both SCM and AgentLoop are constructed
     var agentLoop: AgentLoop? = null
     var modelManager: ModelManager? = null
@@ -60,12 +63,21 @@ class SelfCorrectionMachine(
     // ── Public ────────────────────────────────────────────────────────────────
 
     fun startWatching() {
+        // Watch for new failures
         scope.launch {
             failureDetector.events.collect { failure ->
                 if (_phase.value == Phase.NOMINAL ||
                     _phase.value == Phase.RECOVERED ||
                     _phase.value == Phase.UNRECOVERABLE) {
                     handle(failure)
+                }
+            }
+        }
+        // Watch for model load — drain any queued failures the moment a model becomes available
+        scope.launch {
+            modelManager?.currentState?.collect { state ->
+                if (state.isLoaded && pendingFailures.isNotEmpty()) {
+                    drainQueue()
                 }
             }
         }
@@ -114,16 +126,32 @@ class SelfCorrectionMachine(
             return@withLock
         }
 
-        // Step 3 — No model: web search + save patch source for later
-        val results  = webTroubleshooter.searchForFix(failure.message)
-        val webCtx   = results.take(3).joinToString("\n---\n") { "${it.title}\n${it.snippet}" }
-        val patch    = patchGenerator.generate(failure.message, failure.context["code"] ?: "", webCtx)
-        if (patch != null) {
-            a = a.log("Patch source saved: ${patch.savedPath} — load a model for auto-apply.")
-        } else {
-            a = a.log("No model and no rule fix. Manual intervention required.")
-        }
+        // Step 3 — No model loaded: queue it. Will be processed the moment a model loads.
+        pendingFailures.add(failure)
+        a = a.log("⏱ No model loaded. Failure queued — will auto-fix when model is available. (${pendingFailures.size} queued)")
         finalize(a, Phase.UNRECOVERABLE)
+    }
+
+    private suspend fun drainQueue() {
+        val loop = agentLoop ?: return
+        while (pendingFailures.isNotEmpty()) {
+            val failure = pendingFailures.poll() ?: break
+            var a = Attempt(failure).log("⏳ Queued failure now being processed (model just loaded).")
+            set(a, Phase.AGENT_REASONING)
+            try {
+                var finalAnswer = ""
+                loop.run(
+                    userMessage         = buildHealingTask(failure),
+                    conversationHistory = emptyList(),
+                    onFinal             = { f -> finalAnswer = f }
+                )
+                a = a.log("✓ $finalAnswer")
+                finalize(a, Phase.RECOVERED)
+            } catch (e: Exception) {
+                a = a.log("✗ ${e.message}")
+                finalize(a, Phase.UNRECOVERABLE)
+            }
+        }
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
