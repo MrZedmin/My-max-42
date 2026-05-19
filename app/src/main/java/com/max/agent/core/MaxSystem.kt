@@ -208,7 +208,7 @@ class MaxSystem private constructor(private val context: Context) {
                 modelManager.scan()
                 networkGuard.recallInternet()
                 failureDetector.installCrashHandler()
-                selfCorrectionMachine.startWatching()
+                selfCorrectionMachine.start()
                 resourceMonitor.startMonitoring()
                 networkStateMonitor.startMonitoring()
 

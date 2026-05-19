@@ -1240,11 +1240,6 @@ private fun SystemTab(max: MaxSystem) {
                         Text("• $line", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 8.dp, top = 2.dp))
                     }
-                    attempt.patch?.let { patch ->
-                        Text("Patch: ${patch.description}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Saved: ${patch.savedPath}", fontSize = 10.sp, fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { max.selfCorrectionMachine.resetToNominal() }) { Text("Reset") }
