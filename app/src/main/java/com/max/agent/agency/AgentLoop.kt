@@ -158,7 +158,6 @@ class AgentLoop(
         val idx = text.indexOf(prefix, ignoreCase = true)
         if (idx == -1) return null
         val rest = text.substring(idx + prefix.length).trim()
-        // Stop at the next label or action tag
         val stopAt = listOf("Thought:", "Final:", "Action:", "<action>")
             .mapNotNull { tag ->
                 val pos = rest.indexOf(tag, ignoreCase = true)

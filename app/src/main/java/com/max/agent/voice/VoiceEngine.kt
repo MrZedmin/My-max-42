@@ -209,6 +209,8 @@ class VoiceEngine(private val context: Context) {
         else                                          -> null
     }
 
+    fun getTts(): android.speech.tts.TextToSpeech? = tts
+
     fun setVoice(gender: String = "male", pitch: Float = 0.9f, rate: Float = 0.95f) {
         val t = tts ?: return
         t.setPitch(pitch)

@@ -12,6 +12,7 @@ import com.max.agent.selffix.FailureDetector
 import com.max.agent.selffix.HotSwapper
 import com.max.agent.system.SystemController
 import com.max.agent.terminal.TerminalEngine
+import com.max.agent.scripting.ScriptingEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,6 +34,7 @@ class Agency(
     private val failureDetector: FailureDetector,
     private val hotSwapper: HotSwapper,
     private val modelManager: ModelManager,
+    private val scriptingEngine: ScriptingEngine? = null,
     private val onSetVoice: ((String, Float, Float) -> Unit)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -41,7 +43,8 @@ class Agency(
         SHELL_COMMAND, SET_VOLUME, SET_BRIGHTNESS, OPEN_SETTINGS_PANEL,
         TOGGLE_INTERNET, GET_SYSTEM_STATE, LAUNCH_APP, RINGER_MODE,
         MODIFY_SYSTEM_PROMPT, ADD_RULE, WRITE_FILE, READ_FILE,
-        LIST_DIR, LOAD_DEX, SELF_DIAGNOSE, SET_TTS_VOICE, NONE
+        LIST_DIR, LOAD_DEX, SELF_DIAGNOSE, SET_TTS_VOICE,
+        EXECUTE_SCRIPT, SAVE_AUTORUN_SCRIPT, NONE
     }
 
     data class Action(
@@ -241,6 +244,21 @@ class Agency(
                     val rate   = action.params["rate"]?.toFloatOrNull() ?: 0.95f
                     onSetVoice?.invoke(gender, pitch, rate)
                     ActionResult(action, true, "Voice → $gender (pitch=$pitch, rate=$rate)")
+                }
+
+                ActionType.EXECUTE_SCRIPT -> {
+                    val script = action.params["script"] ?: error("Missing script")
+                    val r = scriptingEngine?.execute(script)
+                        ?: error("ScriptingEngine not available")
+                    ActionResult(action, r.success, r.output?.toString() ?: "", r.error)
+                }
+
+                ActionType.SAVE_AUTORUN_SCRIPT -> {
+                    val name   = action.params["name"]   ?: error("Missing name")
+                    val script = action.params["script"] ?: error("Missing script")
+                    val record = scriptingEngine?.save(name, script, autorun = true)
+                        ?: error("ScriptingEngine not available")
+                    ActionResult(action, true, "Autorun '${record.name}' saved — runs on every startup.")
                 }
 
                 ActionType.NONE -> ActionResult(action, true, "No-op")
