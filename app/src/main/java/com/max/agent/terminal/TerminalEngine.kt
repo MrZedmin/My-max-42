@@ -14,6 +14,8 @@ import kotlinx.coroutines.withTimeout
 
 class TerminalEngine(private val context: Context) {
 
+    var failureDetector: com.max.agent.selffix.FailureDetector? = null
+
     data class CommandResult(
         val command: String,
         val stdout: String,
@@ -78,6 +80,7 @@ class TerminalEngine(private val context: Context) {
                             durationMs = System.currentTimeMillis() - start
                         )
                         appendHistory(result)
+                        if (!result.success) failureDetector?.reportCommand(command, result.exitCode, result.stderr)
                         result
                     }
                 }
