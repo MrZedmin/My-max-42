@@ -96,6 +96,34 @@ class ScriptingEngine(private val context: Context) {
             }
             ScriptableObject.putProperty(scope, "log", logFn)
 
+            // runOnMain(fn) — dispatch a JS callback to the Android main thread
+            // Required for main-thread-only Android APIs (SpeechRecognizer, UI ops)
+            val runOnMainFn = object : org.mozilla.javascript.BaseFunction() {
+                override fun call(
+                    cx: org.mozilla.javascript.Context,
+                    s:  org.mozilla.javascript.Scriptable,
+                    thisObj: org.mozilla.javascript.Scriptable,
+                    args: Array<Any>
+                ): Any {
+                    val fn = args.firstOrNull() as? org.mozilla.javascript.Function
+                        ?: return false
+                    val capturedScope = s
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        val mainCtx = org.mozilla.javascript.Context.enter()
+                        try {
+                            mainCtx.optimizationLevel = -1
+                            fn.call(mainCtx, capturedScope, capturedScope, emptyArray())
+                        } catch (e: Exception) {
+                            android.util.Log.e("MaxScript", "runOnMain error: ${e.message}")
+                        } finally {
+                            org.mozilla.javascript.Context.exit()
+                        }
+                    }
+                    return true
+                }
+            }
+            ScriptableObject.putProperty(scope, "runOnMain", runOnMainFn)
+
             // Extra caller-supplied bindings
             bindings.forEach { (k, v) -> put(scope, k, v, rhinoCtx) }
 
