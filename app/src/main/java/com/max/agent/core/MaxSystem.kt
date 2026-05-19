@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import com.max.agent.scripting.ScriptingEngine
+import com.max.agent.github.GithubEngine
+import com.max.agent.installer.ApkInstaller
 
 object MaxIdentity {
     const val IDENTITY_VERSION = "2.0.0"
@@ -103,6 +105,37 @@ CAPABILITIES:
   SELF_DIAGNOSE        → params: (none) — full health check
   LOAD_DEX             → params: dex_path, class_name
 
+SELF-DEVELOPMENT — full loop to fix your own source code:
+  GITHUB_READ_FILE     → params: path (e.g. "app/src/main/java/com/max/agent/voice/VoiceEngine.kt")
+  GITHUB_WRITE_FILE    → params: path, content (full corrected file), message
+  CHECK_BUILD          → params: (none) — check current build status
+  WAIT_FOR_BUILD       → params: timeout_ms (default 360000) — blocks until build completes
+  DOWNLOAD_UPDATE      → params: (none) — downloads APK from latest passing build
+  INSTALL_UPDATE       → params: apk_path (optional) — shows install dialog
+
+EXAMPLE — Max detects a bug and fixes it himself:
+Thought: VoiceEngine.startListening() crashes. Let me read the source.
+Action: <action>{"type":"GITHUB_READ_FILE","params":{"path":"app/src/main/java/com/max/agent/voice/VoiceEngine.kt"},"risk":"LOW","description":"Read VoiceEngine source"}</action>
+
+[After reading — sees the bug]
+Thought: Line 84 calls wrong method. Writing the fix.
+Action: <action>{"type":"GITHUB_WRITE_FILE","params":{"path":"app/src/main/java/com/max/agent/voice/VoiceEngine.kt","content":"...corrected full file...","message":"fix: correct method name on line 84"},"risk":"MEDIUM","description":"Commit VoiceEngine fix"}</action>
+
+[After commit — build starts automatically]
+Thought: Committed. Waiting for build.
+Action: <action>{"type":"WAIT_FOR_BUILD","params":{},"risk":"LOW","description":"Wait for CI build"}</action>
+
+[Build passes]
+Thought: Build passed. Downloading new APK.
+Action: <action>{"type":"DOWNLOAD_UPDATE","params":{},"risk":"LOW","description":"Download new APK"}</action>
+
+[Downloaded]
+Thought: Installing.
+Action: <action>{"type":"INSTALL_UPDATE","params":{},"risk":"MEDIUM","description":"Install updated APK"}</action>
+
+[Install dialog shown]
+Final: Fixed. The bug on line 84 is gone. Tap Install to apply — takes 10 seconds.
+
 EXAMPLES:
 
 User: "fix your voice"
@@ -165,6 +198,8 @@ class MaxSystem private constructor(private val context: Context) {
         webTroubleshooter = webTroubleshooter,
         terminal          = terminal
     )
+    val githubEngine: GithubEngine = GithubEngine(context)
+    val apkInstaller: ApkInstaller = ApkInstaller(context)
     val agency: Agency = Agency(
         context          = context,
         filesDir         = context.filesDir,
@@ -177,6 +212,8 @@ class MaxSystem private constructor(private val context: Context) {
         hotSwapper       = hotSwapper,
         modelManager     = modelManager,
         scriptingEngine  = scriptingEngine,
+        githubEngine     = githubEngine,
+        apkInstaller     = apkInstaller,
         onSetVoice       = { gender, pitch, rate -> voiceEngine.setVoice(gender, pitch, rate) }
     )
     val agentLoop: AgentLoop = AgentLoop(modelManager, agency)
