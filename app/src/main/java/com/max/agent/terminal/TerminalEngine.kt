@@ -61,14 +61,20 @@ class TerminalEngine(private val context: Context) {
                             .directory(context.filesDir)
                             .redirectErrorStream(false)
                             .start()
-                        val stdout = process.inputStream.bufferedReader().readText()
-                        val stderr = process.errorStream.bufferedReader().readText()
+
+                        var stdout = ""
+                        var stderr = ""
+                        val tOut = Thread { stdout = process.inputStream.bufferedReader().readText() }
+                        val tErr = Thread { stderr = process.errorStream.bufferedReader().readText() }
+                        tOut.start(); tErr.start()
                         process.waitFor()
+                        tOut.join();  tErr.join()
+
                         val result = CommandResult(
-                            command = command,
-                            stdout = stdout.trim(),
-                            stderr = stderr.trim(),
-                            exitCode = process.exitValue(),
+                            command    = command,
+                            stdout     = stdout.trim(),
+                            stderr     = stderr.trim(),
+                            exitCode   = process.exitValue(),
                             durationMs = System.currentTimeMillis() - start
                         )
                         appendHistory(result)
