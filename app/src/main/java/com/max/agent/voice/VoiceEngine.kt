@@ -208,4 +208,21 @@ class VoiceEngine(private val context: Context) {
         SpeechRecognizer.ERROR_SPEECH_TIMEOUT         -> null // silence
         else                                          -> null
     }
+
+    fun setVoice(gender: String = "male", pitch: Float = 0.9f, rate: Float = 0.95f) {
+        val t = tts ?: return
+        t.setPitch(pitch)
+        t.setSpeechRate(rate)
+        val offline = t.voices?.filter { v ->
+            v.locale.language == "en" && !v.isNetworkConnectionRequired
+        } ?: return
+        val chosen = if (gender.lowercase() == "male") {
+            offline.firstOrNull { v -> v.name.contains("male", ignoreCase = true) || v.name.contains("-sfg", ignoreCase = true) || v.name.contains("-sf-", ignoreCase = true) }
+                ?: offline.minByOrNull { v -> v.latency }
+        } else {
+            offline.firstOrNull { v -> v.name.contains("female", ignoreCase = true) || v.name.contains("-tpf", ignoreCase = true) || v.name.contains("-tp-", ignoreCase = true) }
+                ?: offline.maxByOrNull { v -> v.latency }
+        }
+        chosen?.let { t.voice = it }
+    }
 }

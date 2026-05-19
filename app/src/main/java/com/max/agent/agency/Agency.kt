@@ -32,7 +32,8 @@ class Agency(
     private val actionLog: ActionLog,
     private val failureDetector: FailureDetector,
     private val hotSwapper: HotSwapper,
-    private val modelManager: ModelManager
+    private val modelManager: ModelManager,
+    private val onSetVoice: ((String, Float, Float) -> Unit)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -40,7 +41,7 @@ class Agency(
         SHELL_COMMAND, SET_VOLUME, SET_BRIGHTNESS, OPEN_SETTINGS_PANEL,
         TOGGLE_INTERNET, GET_SYSTEM_STATE, LAUNCH_APP, RINGER_MODE,
         MODIFY_SYSTEM_PROMPT, ADD_RULE, WRITE_FILE, READ_FILE,
-        LIST_DIR, LOAD_DEX, SELF_DIAGNOSE, NONE
+        LIST_DIR, LOAD_DEX, SELF_DIAGNOSE, SET_TTS_VOICE, NONE
     }
 
     data class Action(
@@ -231,6 +232,15 @@ class Agency(
                     sb.appendLine("Saved patches:  ${hotSwapper.listPatches().size}")
                     sb.appendLine("Active network: ${networkGuard.state.value.name}")
                     ActionResult(action, true, sb.toString().trim())
+                }
+
+                ActionType.SET_TTS_VOICE -> {
+                    val gender = action.params["gender"] ?: "male"
+                    val pitch  = action.params["pitch"]?.toFloatOrNull()
+                        ?: if (gender.lowercase() == "male") 0.8f else 1.1f
+                    val rate   = action.params["rate"]?.toFloatOrNull() ?: 0.95f
+                    onSetVoice?.invoke(gender, pitch, rate)
+                    ActionResult(action, true, "Voice → $gender (pitch=$pitch, rate=$rate)")
                 }
 
                 ActionType.NONE -> ActionResult(action, true, "No-op")
