@@ -25,6 +25,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import com.max.agent.scripting.ScriptingEngine
 
 object MaxIdentity {
     const val IDENTITY_VERSION = "2.0.0"
@@ -155,23 +156,25 @@ class MaxSystem private constructor(private val context: Context) {
     val networkStateMonitor: NetworkStateMonitor = NetworkStateMonitor(context)
     val failureDetector: FailureDetector = FailureDetector()
     val hotSwapper: HotSwapper = HotSwapper(context)
+    val scriptingEngine: ScriptingEngine = ScriptingEngine(context)
     val webTroubleshooter: WebTroubleshooter = WebTroubleshooter(networkGuard)
     val patchGenerator: PatchGenerator = PatchGenerator(modelManager, hotSwapper)
     val selfCorrectionMachine: SelfCorrectionMachine = SelfCorrectionMachine(
         failureDetector, webTroubleshooter, patchGenerator, hotSwapper, terminal
     )
     val agency: Agency = Agency(
-        context         = context,
-        filesDir        = context.filesDir,
-        terminal        = terminal,
+        context          = context,
+        filesDir         = context.filesDir,
+        terminal         = terminal,
         systemController = systemController,
-        networkGuard    = networkGuard,
-        permissionGate  = permissionGate,
-        actionLog       = actionLog,
-        failureDetector = failureDetector,
-        hotSwapper      = hotSwapper,
-        modelManager    = modelManager,
-        onSetVoice      = { gender, pitch, rate -> voiceEngine.setVoice(gender, pitch, rate) }
+        networkGuard     = networkGuard,
+        permissionGate   = permissionGate,
+        actionLog        = actionLog,
+        failureDetector  = failureDetector,
+        hotSwapper       = hotSwapper,
+        modelManager     = modelManager,
+        scriptingEngine  = scriptingEngine,
+        onSetVoice       = { gender, pitch, rate -> voiceEngine.setVoice(gender, pitch, rate) }
     )
     val agentLoop: AgentLoop = AgentLoop(modelManager, agency)
 
@@ -212,6 +215,7 @@ class MaxSystem private constructor(private val context: Context) {
                     outcome = "Version ${Constitution.VERSION}, Identity ${MaxIdentity.IDENTITY_VERSION}"
                 )
                 _systemState.value = SystemState.Ready
+                scriptingEngine.runAutorun(this)
             } catch (e: Exception) {
                 _systemState.value = SystemState.Error("Init failed: ${e.message}")
             }

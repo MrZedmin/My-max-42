@@ -27,3 +27,8 @@
 }
 -keep class org.jsoup.** { *; }
 -dontwarn org.jsoup.**
+
+# Rhino JavaScript engine
+-keep class org.mozilla.javascript.** { *; }
+-dontwarn org.mozilla.javascript.**
+-keepattributes *Annotation*
