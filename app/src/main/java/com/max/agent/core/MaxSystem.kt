@@ -180,6 +180,8 @@ class MaxSystem private constructor(private val context: Context) {
 
     init {
         terminal.failureDetector = failureDetector
+        selfCorrectionMachine.agentLoop     = agentLoop
+        selfCorrectionMachine.modelManager  = modelManager
     }
 
     sealed class SystemState {
