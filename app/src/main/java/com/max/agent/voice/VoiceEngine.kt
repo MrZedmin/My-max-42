@@ -158,7 +158,7 @@ class VoiceEngine(private val context: Context) {
      */
     fun speak(text: String, onDone: () -> Unit = {}) {
         val t = tts ?: return
-        if (!_ttsReady.value) { Handler(Looper.getMainLooper()).post { onDone() }; return }
+        if (!_ttsReady.value) { Handler(Looper.getMainLooper()).postDelayed({ onDone() }, 50L); return }
 
         val clean = text
             .replace(Regex("```[\\s\\S]*?```"), "")  // strip code blocks
@@ -173,8 +173,8 @@ class VoiceEngine(private val context: Context) {
 
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(u: String?) { _mode.value = Mode.SPEAKING }
-            override fun onDone(u: String?) { _mode.value = Mode.IDLE; Handler(Looper.getMainLooper()).post { onDone() } }
-            override fun onError(u: String?) { _mode.value = Mode.IDLE; Handler(Looper.getMainLooper()).post { onDone() } }
+            override fun onDone(u: String?)  { _mode.value = Mode.IDLE; Handler(Looper.getMainLooper()).postDelayed({ onDone() }, 400L) }
+            override fun onError(u: String?) { _mode.value = Mode.IDLE; Handler(Looper.getMainLooper()).postDelayed({ onDone() }, 400L) }
         })
         t.speak(clean, TextToSpeech.QUEUE_FLUSH, null, id)
     }

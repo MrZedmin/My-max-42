@@ -10,6 +10,7 @@ import com.nexa.sdk.bean.GenerationConfig
 import com.nexa.sdk.bean.LlmCreateInput
 import com.nexa.sdk.bean.LlmStreamResult
 import com.nexa.sdk.bean.ModelConfig
+import com.nexa.sdk.bean.SamplerConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -258,7 +259,18 @@ class ModelManager(private val context: Context) {
 
     fun generateStreamFlow(prompt: String, maxTokens: Int = 2048): Flow<LlmStreamResult> {
         val w = wrapper ?: error("No model loaded")
-        return w.generateStreamFlow(prompt, GenerationConfig(maxTokens = maxTokens))
+        return w.generateStreamFlow(
+            prompt,
+            GenerationConfig(
+                maxTokens     = maxTokens,
+                samplerConfig = SamplerConfig(
+                    temperature       = 0.7f,
+                    topP              = 0.9f,
+                    minP              = 0.05f,
+                    repetitionPenalty = 1.15f
+                )
+            )
+        )
     }
 
     suspend fun stopStream() { wrapper?.stopStream() }

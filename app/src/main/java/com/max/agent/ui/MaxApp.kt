@@ -403,15 +403,33 @@ private fun ChatTab(max: MaxSystem) {
                         is LlmStreamResult.Completed -> {
                             isGenerating = false
                             val fullReply = messages[replyIdx].content
-                            if (voiceConfig.autoSpeak && fullReply.isNotBlank()) {
-                                max.voiceEngine.speak(fullReply) {
+
+                            // Execute any action tags Max emitted
+                            val action = max.agency.parseAction(fullReply)
+                            if (action != null) {
+                                scope.launch {
+                                    val result = max.agency.executeAction(action)
+                                    val status = if (result.success) "✓ ${result.output.take(80)}" else "✗ ${result.error}"
+                                    messages[replyIdx] = messages[replyIdx].copy(
+                                        content = messages[replyIdx].content
+                                            .replace(Regex("<action>[\\s\\S]*?</action>"), "\n[${action.description} → $status]")
+                                    )
+                                }
+                            }
+
+                            // Speak without the action XML
+                            val spokenText = fullReply
+                                .replace(Regex("<action>[\\s\\S]*?</action>"), "")
+                                .trim()
+                            if (voiceConfig.autoSpeak && spokenText.isNotBlank()) {
+                                max.voiceEngine.speak(spokenText) {
                                     if (voiceConfig.handsFree && hasPermission) {
                                         max.voiceEngine.startListening(
                                             onResult = { spokenText -> sendMessage(spokenText) },
                                             onError  = {
                                                 if (voiceConfig.handsFree && hasPermission) {
                                                     max.voiceEngine.startListening(
-                                                        onResult = { spokenText -> sendMessage(spokenText) }
+                                                        onResult = { s -> sendMessage(s) }
                                                     )
                                                 }
                                             }
