@@ -13,6 +13,8 @@ import com.max.agent.selffix.HotSwapper
 import com.max.agent.system.SystemController
 import com.max.agent.terminal.TerminalEngine
 import com.max.agent.scripting.ScriptingEngine
+import com.max.agent.github.GithubEngine
+import com.max.agent.installer.ApkInstaller
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,16 +37,21 @@ class Agency(
     private val hotSwapper: HotSwapper,
     private val modelManager: ModelManager,
     private val scriptingEngine: ScriptingEngine? = null,
+    private val githubEngine: GithubEngine,
+    private val apkInstaller: ApkInstaller,
     private val onSetVoice: ((String, Float, Float) -> Unit)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     enum class ActionType {
         SHELL_COMMAND, SET_VOLUME, SET_BRIGHTNESS, OPEN_SETTINGS_PANEL,
-        TOGGLE_INTERNET, GET_SYSTEM_STATE, LAUNCH_APP, RINGER_MODE,
-        MODIFY_SYSTEM_PROMPT, ADD_RULE, WRITE_FILE, READ_FILE,
-        LIST_DIR, LOAD_DEX, SELF_DIAGNOSE, SET_TTS_VOICE,
-        EXECUTE_SCRIPT, SAVE_AUTORUN_SCRIPT, NONE
+        RINGER_MODE, TOGGLE_INTERNET, LAUNCH_APP, GET_SYSTEM_STATE,
+        MODIFY_SYSTEM_PROMPT, ADD_RULE, WRITE_FILE, READ_FILE, LIST_DIR,
+        LOAD_DEX, SELF_DIAGNOSE, SET_TTS_VOICE, EXECUTE_SCRIPT,
+        SAVE_AUTORUN_SCRIPT,
+        GITHUB_READ_FILE, GITHUB_WRITE_FILE, CHECK_BUILD, WAIT_FOR_BUILD,
+        DOWNLOAD_UPDATE, INSTALL_UPDATE,
+        NONE
     }
 
     data class Action(
@@ -259,6 +266,67 @@ class Agency(
                     val record = scriptingEngine?.save(name, script, autorun = true)
                         ?: error("ScriptingEngine not available")
                     ActionResult(action, true, "Autorun '${record.name}' saved — runs on every startup.")
+                }
+
+                ActionType.GITHUB_READ_FILE -> {
+                    val path = action.params["path"] ?: error("Missing path")
+                    if (!githubEngine.isConfigured()) error("GitHub not configured. Use WRITE_FILE to create config/github.json with token, owner, repo fields.")
+                    networkGuard.ownerRequestInternet()
+                    val content = githubEngine.readSourceFile(path)
+                        ?: error("Could not read $path from GitHub")
+                    ActionResult(action, true, content.take(4000))
+                }
+
+                ActionType.GITHUB_WRITE_FILE -> {
+                    val path    = action.params["path"]    ?: error("Missing path")
+                    val content = action.params["content"] ?: error("Missing content")
+                    val message = action.params["message"] ?: "fix: updated by Max"
+                    if (!githubEngine.isConfigured()) error("GitHub not configured.")
+                    networkGuard.ownerRequestInternet()
+                    val ok = githubEngine.writeSourceFile(path, content, message)
+                    if (ok) ActionResult(action, true, "Committed $path — build will start automatically.")
+                    else error("GitHub write failed for $path")
+                }
+
+                ActionType.CHECK_BUILD -> {
+                    if (!githubEngine.isConfigured()) error("GitHub not configured.")
+                    networkGuard.ownerRequestInternet()
+                    val status = githubEngine.latestBuild()
+                        ?: error("No builds found")
+                    val summary = "Run #${status.runId} | status=${status.status} | result=${status.conclusion ?: "pending"}"
+                    ActionResult(action, true, summary)
+                }
+
+                ActionType.WAIT_FOR_BUILD -> {
+                    if (!githubEngine.isConfigured()) error("GitHub not configured.")
+                    networkGuard.ownerRequestInternet()
+                    val timeoutMs = action.params["timeout_ms"]?.toLongOrNull() ?: (6 * 60_000L)
+                    val status = githubEngine.waitForBuild(timeoutMs)
+                        ?: error("Build status unavailable")
+                    val summary = when {
+                        status.succeeded -> "Build passed ✓ (run #${status.runId})"
+                        status.failed    -> "Build FAILED ✗ (run #${status.runId}, conclusion=${status.conclusion})"
+                        else             -> "Build still running after timeout (run #${status.runId})"
+                    }
+                    ActionResult(action, status.succeeded, summary,
+                        if (!status.succeeded) "conclusion: ${status.conclusion}" else null)
+                }
+
+                ActionType.DOWNLOAD_UPDATE -> {
+                    if (!githubEngine.isConfigured()) error("GitHub not configured.")
+                    networkGuard.ownerRequestInternet()
+                    val apk = githubEngine.downloadLatestApk()
+                        ?: error("Could not download APK — ensure latest build succeeded")
+                    ActionResult(action, true, "APK downloaded: ${apk.absolutePath} (${apk.length() / 1024 / 1024} MB)")
+                }
+
+                ActionType.INSTALL_UPDATE -> {
+                    val apkPath = action.params["apk_path"]
+                        ?: File(context.filesDir, "updates/Max-update.apk").absolutePath
+                    val apkFile = java.io.File(apkPath)
+                    if (!apkFile.exists()) error("APK not found at $apkPath — run DOWNLOAD_UPDATE first")
+                    apkInstaller.install(apkFile)
+                    ActionResult(action, true, "Install dialog shown. Tap Install to apply update.")
                 }
 
                 ActionType.NONE -> ActionResult(action, true, "No-op")
