@@ -120,7 +120,7 @@ class ModelManager(private val context: Context) {
                     LlmCreateInput(
                         model_name  = "",
                         model_path  = file.absolutePath,
-                        config      = ModelConfig(nCtx = 4096, nGpuLayers = 0, max_tokens = 2048),
+                        config      = ModelConfig(nCtx = 2048, nGpuLayers = 0, max_tokens = 1024),
                         plugin_id   = "cpu_gpu",
                         device_id   = null
                     )
@@ -264,10 +264,9 @@ class ModelManager(private val context: Context) {
             GenerationConfig(
                 maxTokens     = maxTokens,
                 samplerConfig = SamplerConfig(
-                    temperature       = 0.7f,
+                    temperature       = 0.6f,
                     topP              = 0.9f,
-                    minP              = 0.05f,
-                    repetitionPenalty = 1.15f
+                    minP              = 0.05f
                 )
             )
         )
