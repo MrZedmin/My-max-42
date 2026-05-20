@@ -162,6 +162,19 @@ class MaxSystem private constructor(private val context: Context) {
                 voiceEngine.initialize()
                 modelManager.scan()
                 networkGuard.recallInternet()
+                // Check for crash log from previous run — feed it to SCM immediately
+                val crashLog = java.io.File(context.filesDir, "crash.log")
+                if (crashLog.exists()) {
+                    val content = crashLog.readText().take(1000)
+                    crashLog.renameTo(java.io.File(context.filesDir, "crash_${System.currentTimeMillis()}.log"))
+                    failureDetector.report(
+                        com.max.agent.selffix.FailureDetector.Failure(
+                            type    = com.max.agent.selffix.FailureDetector.FailureType.CRASH,
+                            message = content,
+                            context = mapOf("source" to "crash_log", "auto" to "true")
+                        )
+                    )
+                }
                 selfCorrectionMachine.start()
                 resourceMonitor.startMonitoring()
                 networkStateMonitor.startMonitoring()
@@ -174,7 +187,7 @@ class MaxSystem private constructor(private val context: Context) {
                     outcome = "Version ${Constitution.VERSION}, Identity ${MaxIdentity.IDENTITY_VERSION}"
                 )
                 _systemState.value = SystemState.Ready
-                scriptingEngine.runAutorun(this)
+                scriptingEngine.runAutorun(this@MaxSystem)
             } catch (e: Exception) {
                 _systemState.value = SystemState.Error("Init failed: ${e.message}")
             }
