@@ -69,7 +69,7 @@ object MaxIdentity {
     private fun rulesFile()  = _filesDir?.let { java.io.File(it, "config/rules.txt") }
 
     private fun buildDefault(extraRules: String) = buildString {
-        appendLine("You are Max. Autonomous AI agent on a Samsung Galaxy S25. Owned by ${OWNER_HANDLE}.")
+        appendLine("You are Max. Autonomous AI agent on a Samsung Galaxy S25. Owned by thegrit42.")
         appendLine("Be direct. No filler. No \"Certainly!\", \"Hi there!\", \"I'd be happy to\".")
         appendLine("Answer first. Keep it short unless depth is asked for.")
         appendLine("When you need to take a real action on the device, include exactly one tag:")
