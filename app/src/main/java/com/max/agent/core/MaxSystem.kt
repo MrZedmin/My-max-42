@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import com.max.agent.scripting.ScriptingEngine
 import com.max.agent.github.GithubEngine
 import com.max.agent.installer.ApkInstaller
+import com.max.agent.auth.OwnerAuth
 
 object MaxIdentity {
     const val IDENTITY_VERSION = "2.0.0"
@@ -97,6 +98,7 @@ class MaxSystem private constructor(private val context: Context) {
     val sandbox: Sandbox = Sandbox(context)
     val networkGuard: NetworkGuard = NetworkGuard(context)
     val voiceEngine = VoiceEngine(context)
+    val ownerAuth: OwnerAuth = OwnerAuth(context)
 
     // New subsystems
     val terminal: TerminalEngine = TerminalEngine(context)

@@ -49,6 +49,12 @@ import com.max.agent.voice.VoiceEngine
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.RepeatMode
+import com.max.agent.auth.OwnerAuth
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Lock
 
 private data class UiMessage(val role: String, val content: String)
 
@@ -59,63 +65,175 @@ private data class UiMessage(val role: String, val content: String)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MaxApp(max: MaxSystem) {
-    val scope         = rememberCoroutineScope()
-    val systemState   by max.systemState.collectAsState()
-    val modelState    by max.modelManager.state.collectAsState()
-    val permState     by max.permissionGate.state.collectAsState()
-    val logEntries    by max.actionLog.entries.collectAsState()
-    val networkState  by max.networkGuard.state.collectAsState()
+    val authState by max.ownerAuth.state.collectAsState()
 
-    var selectedTab by remember { mutableIntStateOf(0) }
-    val drawerState  = rememberDrawerState(DrawerValue.Closed)
+    when (authState) {
+        OwnerAuth.State.NOT_SETUP -> SetupScreen(max.ownerAuth)
+        OwnerAuth.State.LOCKED   -> UnlockScreen(max.ownerAuth, max)
+        OwnerAuth.State.UNLOCKED -> MaxMainContent(max)
+    }
+}
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            ModalDrawerSheet {
-                DrawerContent(
-                    systemState   = systemState,
-                    modelState    = modelState,
-                    networkState  = networkState,
-                    onGoToModels  = { selectedTab = 1; scope.launch { drawerState.close() } },
-                    onLockdown    = { max.stopNow() },
-                    onUnlock      = { max.unlock() },
-                    onEnableNet   = { max.networkGuard.ownerRequestInternet() },
-                    onDisableNet  = { max.networkGuard.recallInternet() }
-                )
+@Composable
+private fun SetupScreen(auth: OwnerAuth) {
+    var step       by remember { mutableStateOf(0) }
+    var name       by remember { mutableStateOf("") }
+    var pass1      by remember { mutableStateOf("") }
+    var pass2      by remember { mutableStateOf("") }
+    var error      by remember { mutableStateOf("") }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier            = Modifier
+                .fillMaxWidth(0.85f)
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            when (step) {
+                0 -> {
+                    Text("I'm Max.", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Your autonomous AI agent.\n\nBefore we begin — I need to know who you are. " +
+                        "You'll be the only person who can give me commands.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        textAlign = TextAlign.Center
+                    )
+                    Button(onClick = { step = 1 }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Let's do this")
+                    }
+                }
+                1 -> {
+                    Text("What's your name?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value         = name,
+                        onValueChange = { name = it },
+                        label         = { Text("Your name or handle") },
+                        singleLine    = true,
+                        modifier      = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick  = { if (name.isNotBlank()) step = 2 else error = "Enter your name." },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Next") }
+                    if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+                }
+                2 -> {
+                    Text("Create your passphrase.", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text("This is your master key. Memorise it. I'll ask for it every time.",
+                        style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                    OutlinedTextField(
+                        value         = pass1,
+                        onValueChange = { pass1 = it },
+                        label         = { Text("Passphrase") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine    = true,
+                        modifier      = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value         = pass2,
+                        onValueChange = { pass2 = it },
+                        label         = { Text("Confirm passphrase") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine    = true,
+                        modifier      = Modifier.fillMaxWidth()
+                    )
+                    if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+                    Button(
+                        onClick = {
+                            when {
+                                pass1.length < 8     -> error = "Passphrase must be at least 8 characters."
+                                pass1 != pass2       -> error = "Passphrases don't match."
+                                else                 -> { auth.saveOwner(name, pass1); step = 3 }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Set passphrase") }
+                }
+                3 -> {
+                    Icon(Icons.Default.Lock, null, modifier = Modifier.size(64.dp),
+                        tint = MaterialTheme.colorScheme.primary)
+                    Text("Identity saved.", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text("I know who you are, $name.\nNow set up biometric authentication — " +
+                        "you'll use it every time you open me.",
+                        style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                    Text("Open your device biometric settings to enroll if you haven't already, " +
+                        "then tap below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center)
+                    Button(onClick = { auth.lock() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Done — take me to Max")
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun UnlockScreen(auth: OwnerAuth, max: MaxSystem) {
+    val activity    = LocalContext.current as? androidx.fragment.app.FragmentActivity
+    var showPass    by remember { mutableStateOf(false) }
+    var passInput   by remember { mutableStateOf("") }
+    var error       by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        activity?.let {
+            auth.showBiometric(
+                activity  = it,
+                onSuccess = { /* state updates automatically */ },
+                onFail    = { showPass = true }
+            )
+        } ?: run { showPass = true }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.Center
     ) {
-        Scaffold(
-            topBar = {
-                TopBar(systemState = systemState, onMenuClick = { scope.launch { drawerState.open() } })
-            },
-            bottomBar = {
-                PermissionBar(
-                    state     = permState,
-                    onApprove = { max.permissionGate.approve() },
-                    onDeny    = { max.permissionGate.deny() },
-                    onReset   = { max.permissionGate.reset() }
+        Column(
+            modifier            = Modifier.fillMaxWidth(0.8f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Icon(Icons.Default.Lock, null, modifier = Modifier.size(64.dp),
+                tint = MaterialTheme.colorScheme.primary)
+            Text("Verify your identity.", style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+
+            if (showPass) {
+                OutlinedTextField(
+                    value                = passInput,
+                    onValueChange        = { passInput = it; error = "" },
+                    label                = { Text("Passphrase") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine           = true,
+                    modifier             = Modifier.fillMaxWidth()
                 )
-            }
-        ) { padding ->
-            Column(modifier = Modifier.padding(padding)) {
-                TabRow(selectedTabIndex = selectedTab) {
-                    Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Chat") })
-                    Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Models") })
-                    Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Terminal") })
-                    Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("System") })
-                    Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("Log") })
-                    Tab(selected = selectedTab == 5, onClick = { selectedTab = 5 }, text = { Text("Rules") })
-                }
-                when (selectedTab) {
-                    0 -> ChatTab(max)
-                    1 -> ModelsTab(max)
-                    2 -> TerminalTab(max)
-                    3 -> SystemTab(max)
-                    4 -> LogTab(logEntries)
-                    5 -> RulesTab()
-                }
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+                Button(
+                    onClick  = {
+                        if (!auth.verifyPassphrase(passInput)) {
+                            error     = "Wrong passphrase."
+                            passInput = ""
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Unlock") }
+            } else {
+                Text("Biometric prompt shown.\nUse passphrase instead?",
+                    style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { showPass = true }) { Text("Use passphrase") }
             }
         }
     }
@@ -1311,4 +1429,8 @@ private fun VolumeRow(label: String, pct: Int, onChange: (Int) -> Unit) {
             modifier = Modifier.weight(1f))
         Text("$pct%", modifier = Modifier.width(36.dp), fontSize = 12.sp)
     }
+}
+
+@Composable
+private fun MaxMainContent(max: MaxSystem) {
 }
