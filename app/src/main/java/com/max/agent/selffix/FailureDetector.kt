@@ -5,8 +5,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.UUID
+import android.content.Context
 
-class FailureDetector {
+class FailureDetector(private val context: Context) {
 
     enum class FailureType {
         CRASH, RUNTIME_EXCEPTION, COMMAND_FAILURE,
@@ -58,9 +59,17 @@ class FailureDetector {
     fun installCrashHandler() {
         val original = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            // Write to disk FIRST — in-memory dies with the process
+            try {
+                java.io.File(context.filesDir, "crash.log").writeText(
+                    "CRASH ${java.util.Date()}\nThread: ${thread.name}\n" +
+                    "${throwable.javaClass.name}: ${throwable.message}\n\n" +
+                    throwable.stackTraceToString()
+                )
+            } catch (_: Exception) {}
             report(Failure(
-                type = FailureType.CRASH,
-                message = throwable.message ?: "Uncaught on ${thread.name}",
+                type      = FailureType.CRASH,
+                message   = throwable.message ?: "Uncaught on ${thread.name}",
                 stackTrace = throwable.stackTraceToString()
             ))
             original?.uncaughtException(thread, throwable)

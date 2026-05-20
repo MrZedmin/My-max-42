@@ -103,7 +103,7 @@ class MaxSystem private constructor(private val context: Context) {
     val systemController: SystemController = SystemController(context)
     val resourceMonitor: ResourceMonitor = ResourceMonitor(context)
     val networkStateMonitor: NetworkStateMonitor = NetworkStateMonitor(context)
-    val failureDetector: FailureDetector = FailureDetector()
+    val failureDetector: FailureDetector = FailureDetector(context)
     val hotSwapper: HotSwapper = HotSwapper(context)
     val scriptingEngine: ScriptingEngine = ScriptingEngine(context)
     val webTroubleshooter: WebTroubleshooter = WebTroubleshooter(networkGuard)
@@ -135,9 +135,11 @@ class MaxSystem private constructor(private val context: Context) {
     val agentLoop: AgentLoop = AgentLoop(modelManager, agency)
 
     init {
+        // Install crash handler SYNCHRONOUSLY before anything else
+        failureDetector.installCrashHandler()
         terminal.failureDetector = failureDetector
-        selfCorrectionMachine.agentLoop     = agentLoop
-        selfCorrectionMachine.modelManager  = modelManager
+        selfCorrectionMachine.setAgentLoop(agentLoop)
+        selfCorrectionMachine.modelManager = modelManager
     }
 
     sealed class SystemState {
@@ -160,7 +162,6 @@ class MaxSystem private constructor(private val context: Context) {
                 voiceEngine.initialize()
                 modelManager.scan()
                 networkGuard.recallInternet()
-                failureDetector.installCrashHandler()
                 selfCorrectionMachine.start()
                 resourceMonitor.startMonitoring()
                 networkStateMonitor.startMonitoring()
