@@ -146,15 +146,15 @@ class Agency(
                     when {
                         panel == "wifi"          -> systemController.openWifiPanel()
                         panel == "bluetooth"     -> systemController.openBluetoothPanel()
-                        panel == "connectivity"  -> systemController.openConnectivityPanel()
+                        panel == "connectivity"  -> systemController.openInternetPanel()
                         panel == "hotspot"       -> systemController.openHotspotSettings()
                         panel == "battery"       -> systemController.openBatterySaverSettings()
                         panel.contains(".")      -> {
                             // Package name — open that app's settings
                             val r = terminal.exec("am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:$panel")
-                            if (!r.success) systemController.openBatterySaverSettings()
+                            if (!r.success) systemController.openInternetPanel()
                         }
-                        else -> systemController.openConnectivityPanel()
+                        else -> systemController.openInternetPanel()
                     }
                     ActionResult(action, true, "Opened settings: $panel")
                 }

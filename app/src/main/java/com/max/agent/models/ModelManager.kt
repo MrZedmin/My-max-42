@@ -175,7 +175,7 @@ class ModelManager(private val context: Context) {
         }.getOrNull() ?: return null
         val key  = if (slot == Slot.EVERYDAY) "everyday" else "coder"
         val path = config.optString(key).ifBlank { return null }
-        return _availableModels.value.firstOrNull { it.path == path }
+        return _available.value.firstOrNull { it.path == path }
             ?: ModelEntry(
                 name      = java.io.File(path).nameWithoutExtension,
                 path      = path,

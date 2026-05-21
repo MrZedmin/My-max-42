@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import com.max.agent.core.MaxIdentity
 import com.max.agent.core.MaxSystem
 import com.max.agent.core.MaxSystem.SystemState
+import com.max.agent.models.ModelManager
 import com.max.agent.models.ModelManager.ModelEntry
 import com.max.agent.models.ModelManager.TransferState
 import com.max.agent.safety.Constitution
@@ -513,7 +514,7 @@ private fun ChatTab(max: MaxSystem) {
             try {
                 val finalAnswer = max.agentLoop.run(
                     systemPrompt = MaxIdentity.buildSystemPrompt(),
-                    history      = chatMessages,
+                    history      = history,
                     userMessage  = text
                 )
                 val clean = finalAnswer
@@ -986,37 +987,41 @@ private fun ModelsTab(max: MaxSystem) {
         }
 
         // ── Dual Slot Config ──────────────────────────────────────────────
-        item {
-            val everydayState by max.modelManager.everydayState.collectAsState()
-            val coderState    by max.modelManager.coderState.collectAsState()
-            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Dual Model Slots", style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                    // EVERYDAY slot
-                    SlotRow(
-                        label       = "EVERYDAY (conversation)",
-                        state       = everydayState,
-                        models      = availableModels,
-                        onAssign    = { entry ->
-                            max.modelManager.saveSlotConfig(entry.path,
-                                max.modelManager.coderState.value.loadedModel?.path)
-                            max.modelManager.loadSlot(ModelManager.Slot.EVERYDAY, entry)
-                        },
-                        onRelease   = { max.modelManager.releaseSlot(ModelManager.Slot.EVERYDAY) }
-                    )
-                    HorizontalDivider()
-                    // CODER slot
-                    SlotRow(
-                        label       = "CODER (code & fixes)",
-                        state       = coderState,
-                        models      = availableModels,
-                        onAssign    = { entry ->
-                            max.modelManager.saveSlotConfig(
-                                max.modelManager.everydayState.value.loadedModel?.path, entry.path)
-                            max.modelManager.loadSlot(ModelManager.Slot.CODER, entry)
-                        },
-                        onRelease   = { max.modelManager.releaseSlot(ModelManager.Slot.CODER) }
-                    )
+        val everydaySlotState by max.modelManager.everydayState.collectAsState()
+        val coderSlotState    by max.modelManager.coderState.collectAsState()
+        Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Dual Model Slots", style = MaterialTheme.typography.titleSmall,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                Text("EVERYDAY — always-on conversation model",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                Text(
+                    text  = if (everydaySlotState.isLoaded) "● ${everydaySlotState.loadedModel?.name}" else "○ Not assigned",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (everydaySlotState.isLoaded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                )
+                available.forEach { entry ->
+                    OutlinedButton(onClick = {
+                        max.modelManager.saveSlotConfig(entry.path, max.modelManager.getSlotEntry(ModelManager.Slot.CODER)?.path)
+                        max.modelManager.loadSlot(ModelManager.Slot.EVERYDAY, entry)
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Set EVERYDAY: ${entry.name}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                HorizontalDivider()
+                Text("CODER — loads on demand for code tasks, unloads after",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                Text(
+                    text  = if (coderSlotState.isLoaded) "● ${coderSlotState.loadedModel?.name}" else "○ Assigned — loads when needed",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (coderSlotState.isLoaded) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline
+                )
+                available.forEach { entry ->
+                    OutlinedButton(onClick = {
+                        max.modelManager.saveSlotConfig(max.modelManager.getSlotEntry(ModelManager.Slot.EVERYDAY)?.path, entry.path)
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Set CODER: ${entry.name}", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }
