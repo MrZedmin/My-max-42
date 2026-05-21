@@ -96,6 +96,9 @@ class AgentLoop(
 
     // ── Internals ─────────────────────────────────────────────────────────────
 
+    private fun isCodeTask(userMessage: String): Boolean =
+        userMessage.contains(Regex("fix|repair|rewrite|compile|script|error|crash|bug|debug|kotlin|java|code|build|patch|source", RegexOption.IGNORE_CASE))
+
     private fun buildPrompt(
         system: String,
         history: List<ChatMessage>,
@@ -140,16 +143,28 @@ class AgentLoop(
         return sb.toString()
     }
 
-    private suspend fun generateFull(prompt: String): String {
+    private suspend fun generateFull(prompt: String, useCoderIfLoaded: Boolean = false): String {
+        val slot = if (useCoderIfLoaded && modelManager.coderState.value.isLoaded)
+            ModelManager.Slot.CODER else ModelManager.Slot.EVERYDAY
         val sb = StringBuilder()
-        modelManager.generateStreamFlow(prompt, maxTokens = 512).collect { result ->
+        modelManager.generateWithSlot(slot, prompt).collect { result ->
             when (result) {
-                is LlmStreamResult.Token     -> { sb.append(result.text); onToken?.invoke(result.text) }
-                is LlmStreamResult.Error     -> sb.append("[error: ${result.throwable.message}]")
-                is LlmStreamResult.Completed -> {}
+                is LlmStreamResult.Token -> { sb.append(result.text); onToken?.invoke(result.text) }
+                else -> {}
             }
         }
         return sb.toString()
+    }
+
+    private suspend fun callCoderFor(codePrompt: String): String {
+        val coderEntry = modelManager.getCoderEntry()
+        val wasLoaded = modelManager.coderState.value.isLoaded
+        if (!wasLoaded && coderEntry != null) {
+            modelManager.loadSlotAsync(ModelManager.Slot.CODER, coderEntry)
+        }
+        val result = generateFull(codePrompt, useCoderIfLoaded = true)
+        if (!wasLoaded) modelManager.releaseSlot(ModelManager.Slot.CODER)
+        return result
     }
 
     /** Extract the text after a label like "Thought:" or "Final:" */

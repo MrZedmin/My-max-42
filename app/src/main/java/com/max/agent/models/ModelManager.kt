@@ -82,6 +82,102 @@ class ModelManager(private val context: Context) {
     private var wrapper: LlmWrapper? = null
     private var downloadJob: Job? = null
 
+    // ── Dual-slot: EVERYDAY (conversation) + CODER (code work) ─────────────
+    enum class Slot { EVERYDAY, CODER }
+
+    private val _everydayState = MutableStateFlow(ModelState())
+    val everydayState: StateFlow<ModelState> = _everydayState
+
+    private val _coderState = MutableStateFlow(ModelState())
+    val coderState: StateFlow<ModelState> = _coderState
+
+    private var everydayWrapper: LlmWrapper? = null
+    private var coderWrapper: LlmWrapper? = null
+
+    fun loadSlot(slot: Slot, entry: ModelEntry, onComplete: (Boolean) -> Unit = {}) {
+        val stateFlow = if (slot == Slot.EVERYDAY) _everydayState else _coderState
+        stateFlow.value = ModelState(isLoading = true, loadedModel = entry)
+        scope.launch {
+            val file = File(entry.path)
+            if (!file.exists()) {
+                stateFlow.value = ModelState(error = "File missing: ${entry.path}")
+                onComplete(false); return@launch
+            }
+            LlmWrapper.builder()
+                .llmCreateInput(LlmCreateInput(
+                    model_name  = "",
+                    model_path  = file.absolutePath,
+                    config      = ModelConfig(nCtx = 2048, nGpuLayers = 0, max_tokens = 2048),
+                    plugin_id   = "cpu_gpu",
+                    device_id   = null
+                )).build()
+                .onSuccess { w ->
+                    if (slot == Slot.EVERYDAY) everydayWrapper = w
+                    else coderWrapper = w
+                    stateFlow.value = ModelState(isLoaded = true, loadedModel = entry)
+                    onComplete(true)
+                }
+                .onFailure { e ->
+                    stateFlow.value = ModelState(error = "Load failed: ${e.message}")
+                    onComplete(false)
+                }
+        }
+    }
+
+    suspend fun loadSlotAsync(slot: Slot, entry: ModelEntry): Boolean {
+        val done = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        loadSlot(slot, entry) { done.complete(it) }
+        return done.await()
+    }
+
+    fun releaseSlot(slot: Slot) {
+        if (slot == Slot.EVERYDAY) { everydayWrapper?.destroy(); everydayWrapper = null; _everydayState.value = ModelState() }
+        else                       { coderWrapper?.destroy();   coderWrapper   = null; _coderState.value   = ModelState() }
+    }
+
+    suspend fun applyChatTemplateForSlot(slot: Slot, messages: List<ChatMessage>): String? {
+        val w = if (slot == Slot.EVERYDAY) everydayWrapper else coderWrapper
+        return w?.applyChatTemplate(messages.toTypedArray(), null, false)?.getOrNull()?.formattedText
+    }
+
+    fun generateStreamFlowForSlot(slot: Slot, prompt: String, maxTokens: Int = 2048): Flow<LlmStreamResult> {
+        val w = (if (slot == Slot.EVERYDAY) everydayWrapper else coderWrapper)
+            ?: error("${slot.name} model not loaded")
+        return w.generateStreamFlow(prompt, GenerationConfig(
+            maxTokens = maxTokens,
+            samplerConfig = SamplerConfig(temperature = 0.7f, topP = 0.9f)
+        ))
+    }
+
+    suspend fun stopSlotStream(slot: Slot) {
+        if (slot == Slot.EVERYDAY) everydayWrapper?.stopStream()
+        else coderWrapper?.stopStream()
+    }
+
+    fun isSlotLoaded(slot: Slot) =
+        if (slot == Slot.EVERYDAY) _everydayState.value.isLoaded
+        else _coderState.value.isLoaded
+
+    // ── Slot config (persisted) ──────────────────────────────────────────────
+    private val slotConfigFile = File(context.filesDir, "config/model_slots.json")
+
+    fun saveSlotConfig(everydayPath: String?, coderPath: String?) {
+        slotConfigFile.parentFile?.mkdirs()
+        slotConfigFile.writeText(org.json.JSONObject().apply {
+            everydayPath?.let { put("everyday", it) }
+            coderPath?.let   { put("coder",     it) }
+        }.toString())
+    }
+
+    fun loadSlotConfig(): Pair<String?, String?> {
+        if (!slotConfigFile.exists()) return Pair(null, null)
+        return try {
+            val obj = org.json.JSONObject(slotConfigFile.readText())
+            Pair(obj.optString("everyday").takeIf { it.isNotBlank() },
+                 obj.optString("coder").takeIf     { it.isNotBlank() })
+        } catch (e: Exception) { Pair(null, null) }
+    }
+
     private val modelsDir: File get() = File(context.filesDir, "models").also { it.mkdirs() }
 
     // ── Scan ──────────────────────────────────────────────────────────────────

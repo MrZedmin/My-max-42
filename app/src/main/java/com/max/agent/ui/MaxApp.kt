@@ -984,6 +984,42 @@ private fun ModelsTab(max: MaxSystem) {
                 }
             }
         }
+
+        // ── Dual Slot Config ──────────────────────────────────────────────
+        item {
+            val everydayState by max.modelManager.everydayState.collectAsState()
+            val coderState    by max.modelManager.coderState.collectAsState()
+            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Dual Model Slots", style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                    // EVERYDAY slot
+                    SlotRow(
+                        label       = "EVERYDAY (conversation)",
+                        state       = everydayState,
+                        models      = availableModels,
+                        onAssign    = { entry ->
+                            max.modelManager.saveSlotConfig(entry.path,
+                                max.modelManager.coderState.value.loadedModel?.path)
+                            max.modelManager.loadSlot(ModelManager.Slot.EVERYDAY, entry)
+                        },
+                        onRelease   = { max.modelManager.releaseSlot(ModelManager.Slot.EVERYDAY) }
+                    )
+                    HorizontalDivider()
+                    // CODER slot
+                    SlotRow(
+                        label       = "CODER (code & fixes)",
+                        state       = coderState,
+                        models      = availableModels,
+                        onAssign    = { entry ->
+                            max.modelManager.saveSlotConfig(
+                                max.modelManager.everydayState.value.loadedModel?.path, entry.path)
+                            max.modelManager.loadSlot(ModelManager.Slot.CODER, entry)
+                        },
+                        onRelease   = { max.modelManager.releaseSlot(ModelManager.Slot.CODER) }
+                    )
+                }
+            }
+        }
     }
 }
 
