@@ -60,7 +60,7 @@ class VoiceEngine(private val context: Context) {
             _ttsReady.value = (status == TextToSpeech.SUCCESS)
             if (status == TextToSpeech.SUCCESS) {
                 tts?.language = Locale.US
-                applyTtsConfig(_config.value)
+                loadPersistedVoice()
             }
         }
     }
@@ -211,20 +211,36 @@ class VoiceEngine(private val context: Context) {
 
     fun getTts(): android.speech.tts.TextToSpeech? = tts
 
-    fun setVoice(gender: String = "male", pitch: Float = 0.9f, rate: Float = 0.95f) {
+    fun setVoice(gender: String = "male", pitch: Float? = null, rate: Float? = null) {
         val t = tts ?: return
-        t.setPitch(pitch)
-        t.setSpeechRate(rate)
-        val offline = t.voices?.filter { v ->
-            v.locale.language == "en" && !v.isNetworkConnectionRequired
-        } ?: return
-        val chosen = if (gender.lowercase() == "male") {
-            offline.firstOrNull { v -> v.name.contains("male", ignoreCase = true) || v.name.contains("-sfg", ignoreCase = true) || v.name.contains("-sf-", ignoreCase = true) }
-                ?: offline.minByOrNull { v -> v.latency }
-        } else {
-            offline.firstOrNull { v -> v.name.contains("female", ignoreCase = true) || v.name.contains("-tpf", ignoreCase = true) || v.name.contains("-tp-", ignoreCase = true) }
-                ?: offline.maxByOrNull { v -> v.latency }
-        }
+        val targetPitch = pitch ?: if (gender.equals("male", ignoreCase = true)) 0.65f else 1.15f
+        val targetRate  = rate  ?: 0.92f
+        t.setPitch(targetPitch)
+        t.setSpeechRate(targetRate)
+        // Try name-based match as bonus — works if engine supports it
+        val offline = t.voices?.filter { !it.isNetworkConnectionRequired && it.locale.language == "en" } ?: emptyList()
+        val chosen = if (gender.equals("male", ignoreCase = true))
+            offline.firstOrNull { v -> v.name.contains("male", true) || v.name.contains("-m-", true) || v.name.contains("#male", true) }
+        else
+            offline.firstOrNull { v -> v.name.contains("female", true) || v.name.contains("-f-", true) || v.name.contains("#female", true) }
         chosen?.let { t.voice = it }
+        // Persist so voice survives restart
+        context.getSharedPreferences("voice_prefs", Context.MODE_PRIVATE).edit()
+            .putString("gender", gender)
+            .putFloat("pitch",  targetPitch)
+            .putFloat("rate",   targetRate)
+            .putString("voice", chosen?.name ?: "")
+            .apply()
+    }
+
+    private fun loadPersistedVoice() {
+        val p = context.getSharedPreferences("voice_prefs", Context.MODE_PRIVATE)
+        val gender = p.getString("gender", null) ?: return
+        val pitch  = p.getFloat("pitch", if (gender == "male") 0.65f else 1.15f)
+        val rate   = p.getFloat("rate",  0.92f)
+        tts?.setPitch(pitch)
+        tts?.setSpeechRate(rate)
+        val vName = p.getString("voice", null)
+        if (!vName.isNullOrBlank()) tts?.voices?.find { it.name == vName }?.let { tts?.voice = it }
     }
 }

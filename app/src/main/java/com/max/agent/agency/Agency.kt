@@ -252,11 +252,10 @@ class Agency(
 
                 ActionType.SET_TTS_VOICE -> {
                     val gender = action.params["gender"] ?: "male"
-                    val pitch  = action.params["pitch"]?.toFloatOrNull()
-                        ?: if (gender.lowercase() == "male") 0.8f else 1.1f
-                    val rate   = action.params["rate"]?.toFloatOrNull() ?: 0.95f
+                    val pitch  = action.params["pitch"]?.toFloatOrNull() ?: if (gender.equals("male", true)) 0.65f else 1.15f
+                    val rate   = action.params["rate"]?.toFloatOrNull()  ?: 0.92f
                     onSetVoice?.invoke(gender, pitch, rate)
-                    ActionResult(action, true, "Voice → $gender (pitch=$pitch, rate=$rate)")
+                    ActionResult(action, true, "Voice set to $gender")
                 }
 
                 ActionType.EXECUTE_SCRIPT -> {
