@@ -70,8 +70,7 @@ class ModelManager(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val _state = MutableStateFlow(ModelState())
-    val state: StateFlow<ModelState> = _state
+    val state: StateFlow<ModelState> get() = everydayState
 
     private val _available = MutableStateFlow<List<ModelEntry>>(emptyList())
     val available: StateFlow<List<ModelEntry>> = _available
@@ -203,7 +202,7 @@ class ModelManager(private val context: Context) {
         val files = modelsDir.listFiles { f ->
             f.isFile && f.extension.equals("gguf", ignoreCase = true)
         } ?: emptyArray()
-        val current = _state.value.loadedModel
+        val current = _everydayState.value.loadedModel
         _available.value = files.map { f ->
             ModelEntry(
                 id = current?.path?.let { if (it == f.absolutePath) current.id else null }
@@ -218,52 +217,22 @@ class ModelManager(private val context: Context) {
 
     // ── Load / Release ────────────────────────────────────────────────────────
 
-    fun loadModel(entry: ModelEntry, onComplete: (Boolean) -> Unit = {}) {
-        releaseCurrent()
-        _state.value = ModelState(isLoading = true, loadedModel = entry)
-        scope.launch {
-            val file = File(entry.path)
-            if (!file.exists()) {
-                _state.value = ModelState(error = "File missing: ${entry.path}")
-                onComplete(false)
-                return@launch
-            }
-            LlmWrapper.builder()
-                .llmCreateInput(
-                    LlmCreateInput(
-                        model_name  = "",
-                        model_path  = file.absolutePath,
-                        config      = ModelConfig(nCtx = 2048, nGpuLayers = 0, max_tokens = 1024),
-                        plugin_id   = "cpu_gpu",
-                        device_id   = null
-                    )
-                )
-                .build()
-                .onSuccess { w ->
-                    wrapper = w
-                    _state.value = ModelState(isLoaded = true, loadedModel = entry)
-                    onComplete(true)
-                }
-                .onFailure { e ->
-                    _state.value = ModelState(error = "Load failed: ${e.message}")
-                    onComplete(false)
-                }
-        }
-    }
+    fun loadModel(entry: ModelEntry, onComplete: (Boolean) -> Unit = {}) =
+        loadSlot(Slot.EVERYDAY, entry, onComplete)
 
     fun releaseCurrent() {
         wrapper?.destroy()
         wrapper = null
-        val s = _state.value
+        val s = _everydayState.value
         if (s.isLoaded || s.isLoading || s.error != null) {
-            _state.value = ModelState()
+            _everydayState.value = ModelState()
         }
     }
 
     // ── Delete ────────────────────────────────────────────────────────────────
 
     fun deleteModel(entry: ModelEntry) {
-        if (_state.value.loadedModel?.path == entry.path) releaseCurrent()
+        if (_everydayState.value.loadedModel?.path == entry.path) releaseCurrent()
         File(entry.path).delete()
         scan()
     }
