@@ -87,7 +87,7 @@ object MaxIdentity {
     }.trimEnd()
 }
 
-class MaxSystem private constructor(private val context: Context) {
+class MaxSystem private constructor(val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 

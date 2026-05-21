@@ -67,6 +67,10 @@ private data class UiMessage(val role: String, val content: String)
 @Composable
 fun MaxApp(max: MaxSystem) {
     val authState by max.ownerAuth.state.collectAsState()
+    val crashLog = remember {
+        try { max.context.filesDir.resolve("crash.log").takeIf { it.exists() }?.readText() }
+        catch (_: Exception) { null }
+    }
 
     when (authState) {
         OwnerAuth.State.NOT_SETUP -> SetupScreen(max.ownerAuth)
@@ -1463,4 +1467,92 @@ private fun VolumeRow(label: String, pct: Int, onChange: (Int) -> Unit) {
 
 @Composable
 private fun MaxMainContent(max: MaxSystem) {
+    var crashBanner by remember {
+        mutableStateOf(
+            try { max.context.filesDir.resolve("crash.log").takeIf { it.exists() }
+                    ?.also { it.renameTo(max.context.filesDir.resolve("crash_last.log")) }
+                    ?.readText() }
+            catch (_: Exception) { null }
+        )
+    }
+
+    val systemState  by max.systemState.collectAsState()
+    val modelState   by max.modelManager.state.collectAsState()
+    val networkState by max.networkGuard.state.collectAsState()
+    val logEntries   by max.actionLog.entries.collectAsState()
+    val scmAttempt   by max.selfCorrectionMachine.attempt.collectAsState()
+
+    val drawerState  = rememberDrawerState(DrawerValue.Closed)
+    val scope        = rememberCoroutineScope()
+    var selectedTab  by remember { mutableIntStateOf(0) }
+
+    ModalNavigationDrawer(
+        drawerState   = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                DrawerContent(
+                    systemState  = systemState,
+                    modelState   = modelState,
+                    networkState = networkState,
+                    onGoToModels = { selectedTab = 3; scope.launch { drawerState.close() } },
+                    onLockdown   = { max.permissionGate.lockdown() },
+                    onUnlock     = { max.permissionGate.unlock() },
+                    onEnableNet  = { max.networkGuard.ownerRequestInternet() },
+                    onDisableNet = { max.networkGuard.recallInternet() }
+                )
+            }
+        }
+    ) {
+        Scaffold(
+            topBar    = { TopBar(systemState) { scope.launch { drawerState.open() } } },
+            bottomBar = {
+                NavigationBar {
+                    listOf("Chat","Terminal","System","Models","Log").forEachIndexed { i, label ->
+                        NavigationBarItem(
+                            selected = selectedTab == i,
+                            onClick  = { selectedTab = i },
+                            icon     = {
+                                Icon(when (i) {
+                                    0 -> Icons.Default.Chat
+                                    1 -> Icons.Default.Terminal
+                                    2 -> Icons.Default.Tune
+                                    3 -> Icons.Default.Storage
+                                    else -> Icons.Default.List
+                                }, null)
+                            },
+                            label = { Text(label, fontSize = 10.sp) }
+                        )
+                    }
+                }
+            }
+        ) { padding ->
+            Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+                if (crashBanner != null) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(8.dp),
+                        colors   = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                    ) {
+                        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "⚠ Previous crash:\n${crashBanner!!.take(300)}",
+                                modifier = Modifier.weight(1f),
+                                style    = MaterialTheme.typography.bodySmall,
+                                color    = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            IconButton(onClick = { crashBanner = null }) {
+                                Icon(Icons.Default.Close, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                            }
+                        }
+                    }
+                }
+                when (selectedTab) {
+                    0 -> ChatTab(max)
+                    1 -> TerminalTab(max)
+                    2 -> SystemTab(max)
+                    3 -> ModelsTab(max)
+                    4 -> LogTab(logEntries, scmAttempt)
+                }
+            }
+        }
+    }
 }

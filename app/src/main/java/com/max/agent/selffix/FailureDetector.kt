@@ -59,19 +59,16 @@ class FailureDetector(private val context: Context) {
     fun installCrashHandler() {
         val original = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            // Write to disk FIRST — in-memory dies with the process
+            val msg = "${throwable.javaClass.simpleName}: ${throwable.message}\n${throwable.stackTraceToString().take(1000)}"
             try {
-                java.io.File(context.filesDir, "crash.log").writeText(
-                    "CRASH ${java.util.Date()}\nThread: ${thread.name}\n" +
-                    "${throwable.javaClass.name}: ${throwable.message}\n\n" +
-                    throwable.stackTraceToString()
-                )
+                java.io.File(context.filesDir, "crash.log").writeText("CRASH on thread ${thread.name}\n$msg")
             } catch (_: Exception) {}
-            report(Failure(
-                type      = FailureType.CRASH,
-                message   = throwable.message ?: "Uncaught on ${thread.name}",
-                stackTrace = throwable.stackTraceToString()
-            ))
+            try {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    android.widget.Toast.makeText(context, "Max crashed: ${throwable.message}", android.widget.Toast.LENGTH_LONG).show()
+                }
+            } catch (_: Exception) {}
+            report(Failure(type = FailureType.CRASH, message = msg))
             original?.uncaughtException(thread, throwable)
         }
     }
