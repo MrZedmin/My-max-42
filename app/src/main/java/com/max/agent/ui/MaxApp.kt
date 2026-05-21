@@ -1550,7 +1550,7 @@ private fun MaxMainContent(max: MaxSystem) {
                     1 -> TerminalTab(max)
                     2 -> SystemTab(max)
                     3 -> ModelsTab(max)
-                    4 -> LogTab(logEntries, scmAttempt)
+                    4 -> LogTab(logEntries)
                 }
             }
         }
