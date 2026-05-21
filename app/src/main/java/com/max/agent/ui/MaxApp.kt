@@ -990,9 +990,15 @@ private fun ModelsTab(max: MaxSystem) {
             }
         }
 
-        // ── Dual Slot Config ──────────────────────────────────────────────
+        // ── Dual Slot Config ───────────────────────────────────────────────
         val everydaySlotState by max.modelManager.everydayState.collectAsState()
         val coderSlotState    by max.modelManager.coderState.collectAsState()
+        var configuredCoderName by remember {
+            mutableStateOf(max.modelManager.getSlotEntry(ModelManager.Slot.CODER)?.name)
+        }
+        var configuredEverydayPath by remember {
+            mutableStateOf(max.modelManager.getSlotEntry(ModelManager.Slot.EVERYDAY)?.path)
+        }
         Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Dual Model Slots", style = MaterialTheme.typography.titleSmall,
@@ -1008,6 +1014,7 @@ private fun ModelsTab(max: MaxSystem) {
                     OutlinedButton(onClick = {
                         max.modelManager.saveSlotConfig(entry.path, max.modelManager.getSlotEntry(ModelManager.Slot.CODER)?.path)
                         max.modelManager.loadSlot(ModelManager.Slot.EVERYDAY, entry)
+                        configuredEverydayPath = entry.path
                     }, modifier = Modifier.fillMaxWidth()) {
                         Text("Set EVERYDAY: ${entry.name}", style = MaterialTheme.typography.bodySmall)
                     }
@@ -1016,15 +1023,22 @@ private fun ModelsTab(max: MaxSystem) {
                 Text("CODER — loads on demand for code tasks, unloads after",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                 Text(
-                    text  = if (coderSlotState.isLoaded) "● ${coderSlotState.loadedModel?.name}" else "○ Assigned — loads when needed",
+                    text  = if (coderSlotState.isLoaded) "● ${coderSlotState.loadedModel?.name}"
+                            else if (configuredCoderName != null) "○ Configured: $configuredCoderName (loads when Max needs code work)"
+                            else "○ Not configured — pick a model below",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (coderSlotState.isLoaded) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline
+                    color = if (coderSlotState.isLoaded || configuredCoderName != null)
+                                MaterialTheme.colorScheme.tertiary
+                            else MaterialTheme.colorScheme.error
                 )
                 available.forEach { entry ->
-                    OutlinedButton(onClick = {
-                        max.modelManager.saveSlotConfig(max.modelManager.getSlotEntry(ModelManager.Slot.EVERYDAY)?.path, entry.path)
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Set CODER: ${entry.name}", style = MaterialTheme.typography.bodySmall)
+                    if (entry.name != configuredCoderName) {
+                        OutlinedButton(onClick = {
+                            max.modelManager.saveSlotConfig(configuredEverydayPath, entry.path)
+                            configuredCoderName = entry.name
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Set CODER: ${entry.name}", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
             }
