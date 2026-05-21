@@ -506,34 +506,23 @@ private fun ChatTab(max: MaxSystem) {
         }
         val systemPrompt = MaxIdentity.buildSystemPrompt()
 
-        // Wire streaming tokens to the live bubble
-        max.agentLoop.onToken = { token ->
-            val cur = messages[replyIdx]
-            val updated = if (cur.content == "…") token else cur.content + token
-            messages[replyIdx] = cur.copy(content = updated)
-        }
-
-        // Wire reasoning steps — append them as a visible trace
-        max.agentLoop.onStep = { step ->
-            if (step.observation.isNotBlank()) {
-                val cur = messages[replyIdx]
-                val note = "\n[${step.action?.description ?: "thought"}] → ${step.observation.take(120)}"
-                messages[replyIdx] = cur.copy(content = (cur.content.trimEnd('…') + note))
-            }
-        }
+        max.agentLoop.onToken = null
+        max.agentLoop.onStep  = null
 
         generationJob = scope.launch {
             try {
                 val finalAnswer = max.agentLoop.run(
-                    systemPrompt = systemPrompt,
-                    history      = history,
+                    systemPrompt = MaxIdentity.buildSystemPrompt(),
+                    history      = chatMessages,
                     userMessage  = text
                 )
-
-                // Render clean final answer
                 val clean = finalAnswer
-                    .replace(Regex("\\s*<action>[\\s\\S]*?</action>\\s*"), "")
-                    .replace(Regex("(?i)^thought:.*\n?", RegexOption.MULTILINE), "")
+                    .replace(Regex("(?m)^Thought:.*$"), "")
+                    .replace(Regex("<action>[\\s\\S]*?</action>"), "")
+                    .replace(Regex("(?m)^\\[.*?\\].*$"), "")
+                    .replace(Regex("(?m)^\\d+\\.\\s+"), "")
+                    .replace(Regex("(?m)^Final:\\s*"), "")
+                    .replace(Regex("\\n{3,}"), "\n\n")
                     .trim()
                 messages[replyIdx] = messages[replyIdx].copy(
                     content = clean.ifBlank { "Done." }

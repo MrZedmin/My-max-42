@@ -142,16 +142,21 @@ class Agency(
                 }
 
                 ActionType.OPEN_SETTINGS_PANEL -> {
-                    when (action.params["panel"]?.lowercase()) {
-                        "wifi"          -> systemController.openWifiPanel()
-                        "bluetooth"     -> systemController.openBluetoothPanel()
-                        "internet"      -> systemController.openInternetPanel()
-                        "hotspot"       -> systemController.openHotspotSettings()
-                        "battery"       -> systemController.openBatterySaverSettings()
-                        "nfc"           -> systemController.openNfcSettings()
-                        "write_settings"-> systemController.openWriteSettingsPage()
+                    val panel = action.params["panel"] ?: action.params["app"] ?: "connectivity"
+                    when {
+                        panel == "wifi"          -> systemController.openWifiPanel()
+                        panel == "bluetooth"     -> systemController.openBluetoothPanel()
+                        panel == "connectivity"  -> systemController.openConnectivityPanel()
+                        panel == "hotspot"       -> systemController.openHotspotSettings()
+                        panel == "battery"       -> systemController.openBatterySaverSettings()
+                        panel.contains(".")      -> {
+                            // Package name — open that app's settings
+                            val r = terminal.exec("am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:$panel")
+                            if (!r.success) systemController.openBatterySaverSettings()
+                        }
+                        else -> systemController.openConnectivityPanel()
                     }
-                    ActionResult(action, true, "Opened ${action.params["panel"]} settings")
+                    ActionResult(action, true, "Opened settings: $panel")
                 }
 
                 ActionType.TOGGLE_INTERNET -> {
@@ -166,9 +171,10 @@ class Agency(
                 }
 
                 ActionType.LAUNCH_APP -> {
-                    val pkg = action.params["package"] ?: error("Missing package")
-                    val r = terminal.exec("am start $pkg")
-                    ActionResult(action, r.success, r.output, if (!r.success) r.stderr else null)
+                    val pkg = action.params["package"] ?: action.params["app"]
+                    ?: error("Missing package/app param")
+                    val r = terminal.exec("am start -n $pkg || am start -a android.intent.action.MAIN -e select_package $pkg com.android.settings")
+                    ActionResult(action, r.success, r.output.ifBlank { "Launched $pkg" }, if (!r.success) r.stderr else null)
                 }
 
                 ActionType.RINGER_MODE -> {
