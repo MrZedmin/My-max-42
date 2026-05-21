@@ -169,6 +169,23 @@ class ModelManager(private val context: Context) {
         }.toString())
     }
 
+    fun getSlotEntry(slot: Slot): ModelEntry? {
+        val config = runCatching {
+            org.json.JSONObject(slotConfigFile.readText())
+        }.getOrNull() ?: return null
+        val key  = if (slot == Slot.EVERYDAY) "everyday" else "coder"
+        val path = config.optString(key).ifBlank { return null }
+        return _availableModels.value.firstOrNull { it.path == path }
+            ?: ModelEntry(
+                name      = java.io.File(path).nameWithoutExtension,
+                path      = path,
+                sizeBytes = java.io.File(path).length()
+            )
+    }
+
+    fun getCoderEntry()    = getSlotEntry(Slot.CODER)
+    fun getEverydayEntry() = getSlotEntry(Slot.EVERYDAY)
+
     fun loadSlotConfig(): Pair<String?, String?> {
         if (!slotConfigFile.exists()) return Pair(null, null)
         return try {

@@ -147,7 +147,7 @@ class AgentLoop(
         val slot = if (useCoderIfLoaded && modelManager.coderState.value.isLoaded)
             ModelManager.Slot.CODER else ModelManager.Slot.EVERYDAY
         val sb = StringBuilder()
-        modelManager.generateWithSlot(slot, prompt).collect { result ->
+        modelManager.generateStreamFlowForSlot(slot, prompt).collect { result ->
             when (result) {
                 is LlmStreamResult.Token -> { sb.append(result.text); onToken?.invoke(result.text) }
                 else -> {}
