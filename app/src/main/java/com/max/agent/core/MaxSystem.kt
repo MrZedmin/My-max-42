@@ -140,7 +140,7 @@ class MaxSystem private constructor(private val context: Context) {
         // Install crash handler SYNCHRONOUSLY before anything else
         failureDetector.installCrashHandler()
         terminal.failureDetector = failureDetector
-        selfCorrectionMachine.setAgentLoop(agentLoop)
+        selfCorrectionMachine.agentLoop    = agentLoop
         selfCorrectionMachine.modelManager = modelManager
     }
 
