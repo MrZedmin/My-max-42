@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.security.MessageDigest
 import java.util.UUID
+import java.security.spec.KeySpec
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 class OwnerAuth(private val context: Context) {
 
@@ -74,7 +77,7 @@ class OwnerAuth(private val context: Context) {
                     onFail(msg.toString())
                 }
                 override fun onAuthenticationFailed() {
-                    onFail("Authentication failed")
+                    // do nothing
                 }
             }
         )
@@ -89,9 +92,30 @@ class OwnerAuth(private val context: Context) {
         prompt.authenticate(info)
     }
 
-    private fun hash(passphrase: String, salt: String): String {
-        val bytes = MessageDigest.getInstance("SHA-256")
-            .digest("$passphrase$salt".toByteArray(Charsets.UTF_8))
-        return bytes.joinToString("") { "%02x".format(it) }
+    private fun hashPassphrase(passphrase: String): String {
+        val salt = prefs.getString(KEY_SALT, null)
+            ?: java.util.UUID.randomUUID().toString()
+                .also { prefs.edit().putString(KEY_SALT, it).apply() }
+        val spec = javax.crypto.spec.PBEKeySpec(
+            passphrase.toCharArray(),
+            salt.toByteArray(),
+            PBKDF2_ITERATIONS,
+            PBKDF2_KEY_LENGTH
+        )
+        return javax.crypto.SecretKeyFactory
+            .getInstance("PBKDF2WithHmacSHA256")
+            .generateSecret(spec)
+            .encoded
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    companion object {
+        private const val PREFS_NAME          = "owner_auth"
+        private const val KEY_HASH            = "passphrase_hash"
+        private const val KEY_SALT            = "salt"
+        private const val KEY_NAME            = "owner_name"
+        private const val DEFAULT_NAME        = "Owner"
+        private const val PBKDF2_ITERATIONS   = 100_000
+        private const val PBKDF2_KEY_LENGTH   = 256
     }
 }

@@ -15,6 +15,11 @@ import java.util.zip.ZipInputStream
 
 class GithubEngine(private val context: Context) {
 
+    companion object {
+        private const val BUILD_TIMEOUT_MS  = 6 * 60_000L
+        private const val POLL_INTERVAL_MS  = 20_000L
+    }
+
     data class Config(
         val token: String,
         val owner: String,
@@ -28,8 +33,8 @@ class GithubEngine(private val context: Context) {
         val conclusion: String?
     ) {
         val succeeded: Boolean get() = status == "completed" && conclusion == "success"
-        val failed: Boolean    get() = status == "completed" && conclusion != "success"
-        val running: Boolean   get() = status != "completed"
+        val failed: Boolean    get() = status == "completed" && conclusion != null && conclusion != "success"
+        val pending: Boolean   get() = status != "completed"
     }
 
     sealed class EngineState {
@@ -47,17 +52,16 @@ class GithubEngine(private val context: Context) {
 
     private val configFile = File(context.filesDir, "config/github.json")
 
-    fun configure(token: String, owner: String, repo: String, branch: String = "master") {
-        configFile.parentFile?.mkdirs()
-        configFile.writeText(
-            JSONObject().apply {
+    suspend fun configure(token: String, owner: String, repo: String, branch: String = "main") =
+        withContext(Dispatchers.IO) {
+            configFile.parentFile?.mkdirs()
+            configFile.writeText(JSONObject().apply {
                 put("token",  token)
                 put("owner",  owner)
                 put("repo",   repo)
                 put("branch", branch)
-            }.toString()
-        )
-    }
+            }.toString())
+        }
 
     fun config(): Config? = runCatching {
         if (!configFile.exists()) return null

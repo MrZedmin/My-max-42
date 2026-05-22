@@ -50,7 +50,6 @@ class VoiceEngine(private val context: Context) {
 
     private var tts: TextToSpeech? = null
     private var recognizer: SpeechRecognizer? = null
-    private var continuousCallback: ((String) -> Unit)? = null
 
     // ── Init ─────────────────────────────────────────────────────────────────
 
@@ -110,7 +109,7 @@ class VoiceEngine(private val context: Context) {
         recognizer = SpeechRecognizer.createSpeechRecognizer(context).also { sr ->
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(p: Bundle?) { _mode.value = Mode.LISTENING }
-                override fun onBeginningOfSpeech() { _mode.value = Mode.LISTENING }
+                override fun onBeginningOfSpeech() {}
                 override fun onEndOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) { _rms.value = rmsdB.coerceIn(-2f, 12f) }
                 override fun onBufferReceived(buffer: ByteArray?) {}
@@ -145,9 +144,15 @@ class VoiceEngine(private val context: Context) {
     }
 
     fun stopListening() {
-        recognizer?.stopListening()
-        _rms.value = 0f
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Handler(Looper.getMainLooper()).post { stopListening() }
+            return
+        }
+        recognizer?.cancel()
+        recognizer?.destroy()
+        recognizer = null
         _mode.value = Mode.IDLE
+        _transcript.value = ""
     }
 
     // ── TTS ───────────────────────────────────────────────────────────────────

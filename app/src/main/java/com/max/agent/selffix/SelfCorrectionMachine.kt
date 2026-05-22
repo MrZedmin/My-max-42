@@ -19,7 +19,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.ArrayDeque
 
 /**
  * Self-Healing Engine.
@@ -63,7 +63,7 @@ class SelfCorrectionMachine(
     val attempt: StateFlow<Attempt?>      = _attempt
     val history: StateFlow<List<Attempt>> = _history
 
-    private val pendingFailures = ConcurrentLinkedQueue<FailureDetector.Failure>()
+    private val pendingFailures = ArrayDeque<FailureDetector.Failure>()
 
     var agentLoop:    AgentLoop?    = null
     var modelManager: ModelManager? = null
@@ -130,7 +130,7 @@ class SelfCorrectionMachine(
         )
         set(attempt, Phase.AGENT_REASONING)
 
-        repeat(3) { tryIndex ->
+        repeat(MAX_RETRIES) { tryIndex ->
             attempt = attempt.log("Attempt ${tryIndex + 1}/3")
             try {
                 val answer = loop.run(
@@ -143,7 +143,7 @@ class SelfCorrectionMachine(
                 return attempt
             } catch (e: Exception) {
                 attempt = attempt.log("✗ Attempt ${tryIndex + 1} failed: ${e.message}")
-                if (tryIndex < 2) delay(1000L * (tryIndex + 1))
+                if (tryIndex < MAX_RETRIES - 1) delay(RETRY_BASE_DELAY_MS * (tryIndex + 1))
             }
         }
 
@@ -262,4 +262,10 @@ class SelfCorrectionMachine(
     }
 
     private fun Attempt.log(msg: String) = copy(log = log + msg)
+
+    companion object {
+        private const val MAX_RETRIES         = 3
+        private const val RETRY_BASE_DELAY_MS = 1_000L
+        private val BUSY_PHASES = setOf(Phase.DIAGNOSING, Phase.RULE_FIX, Phase.AGENT_REASONING)
+    }
 }

@@ -90,7 +90,6 @@ ${t.stackTraceToString().take(800)}
     private val _transfer = MutableStateFlow(TransferState())
     val transfer: StateFlow<TransferState> = _transfer
 
-    private var wrapper: LlmWrapper? = null
     private var downloadJob: Job? = null
 
     // ── Dual-slot: EVERYDAY (conversation) + CODER (code work) ─────────────
