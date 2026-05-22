@@ -7,6 +7,7 @@ import com.max.agent.models.ModelManager
 import com.max.agent.terminal.TerminalEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,7 +51,7 @@ class SelfCorrectionMachine(
         val resolved: Boolean = false
     )
 
-    private val scope     = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope     = CoroutineScope(SupervisorJob() + Dispatchers.IO + errorHandler)
     private val mutex     = Mutex()
     private val queueFile = File(context.filesDir, "recovery/queue.json")
 

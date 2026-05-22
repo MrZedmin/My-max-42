@@ -19,6 +19,7 @@ import com.max.agent.system.ResourceMonitor
 import com.max.agent.system.SystemController
 import com.max.agent.terminal.TerminalEngine
 import com.max.agent.voice.VoiceEngine
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +30,8 @@ import com.max.agent.scripting.ScriptingEngine
 import com.max.agent.github.GithubEngine
 import com.max.agent.installer.ApkInstaller
 import com.max.agent.auth.OwnerAuth
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.snapshots.SnapshotStateList
 
 object MaxIdentity {
     const val IDENTITY_VERSION = "2.0.0"
@@ -89,7 +92,14 @@ object MaxIdentity {
 
 class MaxSystem private constructor(val context: Context) {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val errorHandler = CoroutineExceptionHandler { _, t ->
+        android.util.Log.e("Max", "Unhandled coroutine exception: ${t.message}", t)
+        try { context.filesDir.resolve("errors.log")
+            .appendText("[${System.currentTimeMillis()}] MaxSystem: ${t.javaClass.simpleName}: ${t.message}\n${t.stackTraceToString().take(800)}\n\n") }
+        catch (_: Exception) {}
+        failureDetector.reportException(t, mapOf("source" to "MaxSystem.scope"))
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + errorHandler)
 
     // Core
     val modelManager: ModelManager = ModelManager(context)
@@ -135,6 +145,10 @@ class MaxSystem private constructor(val context: Context) {
         onSetVoice       = { gender, pitch, rate -> voiceEngine.setVoice(gender, pitch, rate) }
     )
     val agentLoop: AgentLoop = AgentLoop(modelManager, agency)
+
+    data class UiMessage(val role: String, val content: String)
+    val conversationHistory: SnapshotStateList<UiMessage> = mutableStateListOf()
+    var isGenerating: Boolean = false
 
     init {
         // Install crash handler SYNCHRONOUSLY before anything else

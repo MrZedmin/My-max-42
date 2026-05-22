@@ -17,6 +17,7 @@ import com.max.agent.github.GithubEngine
 import com.max.agent.installer.ApkInstaller
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,7 +42,18 @@ class Agency(
     private val apkInstaller: ApkInstaller,
     private val onSetVoice: ((String, Float, Float) -> Unit)? = null
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    
+    private val errorHandler = CoroutineExceptionHandler { _, t ->
+        android.util.Log.e("Max", "Unhandled: ${t.message}", t)
+        try { context.filesDir.resolve("errors.log")
+            .appendText("[${System.currentTimeMillis()}] ${t.javaClass.simpleName}: ${t.message}
+${t.stackTraceToString().take(800)}
+
+") }
+        catch (_: Exception) {}
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + errorHandler)
 
     enum class ActionType {
         SHELL_COMMAND, SET_VOLUME, SET_BRIGHTNESS, OPEN_SETTINGS_PANEL,

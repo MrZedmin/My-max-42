@@ -12,6 +12,7 @@ import android.os.StatFs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,7 +43,18 @@ class ResourceMonitor(private val context: Context) {
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    
+    private val errorHandler = CoroutineExceptionHandler { _, t ->
+        android.util.Log.e("Max", "Unhandled: ${t.message}", t)
+        try { context.filesDir.resolve("errors.log")
+            .appendText("[${System.currentTimeMillis()}] ${t.javaClass.simpleName}: ${t.message}
+${t.stackTraceToString().take(800)}
+
+") }
+        catch (_: Exception) {}
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + errorHandler)
     private var monitorJob: Job? = null
 
     private val _state = MutableStateFlow(sample())

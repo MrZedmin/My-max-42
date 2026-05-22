@@ -469,9 +469,9 @@ private fun ChatTab(max: MaxSystem) {
     val voiceConfig  by max.voiceEngine.config.collectAsState()
     val voiceError   by max.voiceEngine.error.collectAsState()
 
-    val messages      = remember { mutableStateListOf<UiMessage>() }
+    val messages     = max.conversationHistory
     var inputText     by remember { mutableStateOf("") }
-    var isGenerating  by remember { mutableStateOf(false) }
+    var isGenerating  by remember { mutableStateOf(max.isGenerating) }
     var generationJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var hasPermission by remember { mutableStateOf(false) }
     val listState     = rememberLazyListState()
@@ -504,6 +504,7 @@ private fun ChatTab(max: MaxSystem) {
         val replyIdx = messages.size
         messages.add(UiMessage("assistant", "…"))
         isGenerating = true
+        max.isGenerating = true
 
         // Build history from current messages (excluding the placeholder we just added)
         val history = messages.dropLast(1).dropLast(1).map {
@@ -534,6 +535,7 @@ private fun ChatTab(max: MaxSystem) {
                 )
 
                 isGenerating = false
+                max.isGenerating = false
 
                 val voiceCfg = max.voiceEngine.config.value
                 if (voiceCfg.autoSpeak && clean.isNotBlank()) {
@@ -554,6 +556,7 @@ private fun ChatTab(max: MaxSystem) {
             } catch (e: Exception) {
                 messages[replyIdx] = messages[replyIdx].copy(content = "Error: ${e.message}")
                 isGenerating = false
+                max.isGenerating = false
             }
         }
     }
@@ -657,6 +660,7 @@ private fun ChatTab(max: MaxSystem) {
                     onClick = {
                         generationJob?.cancel()
                         isGenerating = false
+                        max.isGenerating = false
                         max.voiceEngine.stopSpeaking()
                         max.voiceEngine.stopListening()
                     },

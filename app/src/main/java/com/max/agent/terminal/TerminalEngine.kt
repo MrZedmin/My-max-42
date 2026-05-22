@@ -3,6 +3,7 @@ package com.max.agent.terminal
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,7 +42,18 @@ class TerminalEngine(private val context: Context) {
         val isError: Boolean
     )
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    
+    private val errorHandler = CoroutineExceptionHandler { _, t ->
+        android.util.Log.e("Max", "Unhandled: ${t.message}", t)
+        try { context.filesDir.resolve("errors.log")
+            .appendText("[${System.currentTimeMillis()}] ${t.javaClass.simpleName}: ${t.message}
+${t.stackTraceToString().take(800)}
+
+") }
+        catch (_: Exception) {}
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + errorHandler)
     private val mutex = Mutex()
 
     private val _history = MutableStateFlow<List<HistoryEntry>>(emptyList())

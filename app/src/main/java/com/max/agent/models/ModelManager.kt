@@ -14,6 +14,7 @@ import com.nexa.sdk.bean.SamplerConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,7 +69,18 @@ class ModelManager(private val context: Context) {
         }
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    
+    private val errorHandler = CoroutineExceptionHandler { _, t ->
+        android.util.Log.e("Max", "Unhandled: ${t.message}", t)
+        try { context.filesDir.resolve("errors.log")
+            .appendText("[${System.currentTimeMillis()}] ${t.javaClass.simpleName}: ${t.message}
+${t.stackTraceToString().take(800)}
+
+") }
+        catch (_: Exception) {}
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + errorHandler)
 
     val state: StateFlow<ModelState> get() = everydayState
 
